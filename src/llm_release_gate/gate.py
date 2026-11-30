@@ -765,7 +765,7 @@ def alone(
         "",
         "The target branch has no version of this pipeline yet, so there is nothing to compare with.",
         (
-            f"The candidate scores {mean:.3f} on {len(runs)} cases ({each} run{'s' if each != 1 else ''} of each) · config "
+            f"The candidate scores {mean:.3f} on {len(runs)} case{'s' if len(runs) != 1 else ''} ({each} run{'s' if each != 1 else ''} of each) · config "
             f"{candidate.config_hash[:8]} · set {candidate.set_hash[:8]}"
         ),
     ]

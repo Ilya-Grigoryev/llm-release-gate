@@ -334,7 +334,7 @@ def test_without_a_base_the_candidate_is_reported_and_passes(tmp_path, monkeypat
     assert verdict["budget"]["over"] and verdict["base_config"] is None
     assert verdict["runs_per_case"] == {"base": 0, "candidate": 2}
     text = comment.read_text()
-    assert "does not block on it" in text and "on 1 cases (2 runs of each)" in text
+    assert "does not block on it" in text and "on 1 case (2 runs of each)" in text
 
 
 @pytest.mark.parametrize(
