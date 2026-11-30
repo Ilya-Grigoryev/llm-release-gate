@@ -17,7 +17,7 @@ target architecture.
 | Scoring | `metrics.py`, `checks.py` | turns an answer and its trace into per-check results and a case score | built |
 | Prices | `prices.py` | list prices per model prefix, cached input included | built |
 | Comparison | `compare.py` | pairs the records of two versions case by case, refuses what cannot be compared | built |
-| Criterion | `gate.py`, `criterion.py` | the verdict and its exit code | built (naive rule; betting rule on the mean with inconclusive; the rule on checks with levels) |
+| Criterion | `gate.py`, `criterion.py` | the verdict and its exit code | built (betting rule on the mean with inconclusive; the rule on checks with levels) |
 | Budget | `budget.py`, `gate.py` | cost of the decision; cost and latency limits | built |
 | Report and comment | `gate.py`, `comment.py` | Markdown and JSON verdict; one comment on the pull or merge request, edited on later pushes | built |
 | CI adapter | `action.yml`, `setup/action.yml`, `project.py` (`gate.yaml`), `pr.py`, `comment.py`, `cli.py` | runs both versions of each changed pipeline of a request and posts the verdict | built (a GitHub Action; `llm-release-gate` for any CI) |
@@ -117,14 +117,14 @@ runner's scorer is `hits(case, answer, trace=None)` (by default the run's trace,
   `Arm` holds `config_hash`, `set_hash`, `scorer_version`, `records`, `aliases`.
 - `pair(base, candidate) -> {case: (base records, candidate records)}` refuses different sets or scorers, cases on one side
   only, and, for a model without a date, runs whose provider reported different models (or none).
-- **Built — naive rule.** `naive(base, candidate, threshold_pp, relative=False) -> Verdict`, a pure function over one
-  score per case and version (the CLI passes the earliest repetition): block when the candidate's mean is lower than the
-  base's by more than the threshold (absolute or relative; the CLI's default is 5 points). Means are compared as exact fractions. `Verdict` holds
-  `outcome`, `exit_code`, `base_mean`, `candidate_mean`, `diff_pp`, `limit_pp`, `rule`, `cases` and the cases that got
-  worse. It gives `pass` (0) or `quality fail` (10); a budget can turn a pass into `budget fail` (12); `inconclusive` (11)
-  comes from the betting rule; `infra error` (20) is any failure to compare. `pr` turns an exit 0 on a changed test set
-  into `set changed` (13, D-035).
-- **Built — betting rule on the mean** (`mean.py`, `mean: betting`). The rule pairs run k of each case with run k of
+- **Removed — naive rule** (D-036). Until v0.1.0-dev.24 the default rule on the mean read one run per case and version
+  and blocked when the candidate's mean fell more than a threshold below the base's, with no error bound. `gate.yaml`
+  now refuses `mean: naive` and names what to set; the dashboard still shows the verdicts it wrote.
+- **Built — betting rule on the mean** (`mean.py`, `gate.betting`, the only rule on the mean). `Verdict` holds
+  `outcome`, `exit_code`, `base_mean`, `candidate_mean`, `diff_pp`, `limit_pp` (δ), `rule`, `cases`, the cases that got
+  worse and `runs`. It gives `pass` (0), `quality fail` (10) or `inconclusive` (11); a budget can turn a pass into
+  `budget fail` (12); `infra error` (20) is any failure to compare. `pr` turns an exit 0 on a changed test set into
+  `set changed` (13, D-035). The rule pairs run k of each case with run k of
   the base; D = candidate − base in [−1, 1] and Y = (D + 1) / 2. Two one-sided betting tests (Waudby-Smith and Ramdas,
   arXiv:2010.09686): capital K+ = Π (1 + λ (Y − m)) at m = (1 − δ) / 2 passes once it reaches 1 / α, K− = Π (1 − λ (Y − m))
   blocks; with independent calls Ville's inequality bounds each error at α (the rule's share of `alpha`: 0.025 by
@@ -178,8 +178,7 @@ runner's scorer is `hits(case, answer, trace=None)` (by default the run's trace,
   own, so the gate's share of false blocks is the sum of theirs. `alpha` (default 0.05) is that sum: half to the
   betting rule, half to the rule on checks; all to the betting rule when the set has no check that may block. The
   settings and the set decide which checks may block, the results never do, so the shares still add up to `alpha`. The
-  naive rule takes no share; under it `alpha` covers the rule on checks. The betting rule's share also covers its wrong
-  pass. The comment states the split (`alpha_line`); `pr` warns before the runs when the rule on checks cannot
+  betting rule's share also covers its wrong pass. The comment states the split (`alpha_line`); `pr` warns before the runs when the rule on checks cannot
   block at `k` (`can_block`), naming the `k` from which it can at every larger one (`runs_to_block`).
 - **Built (D-032).** With `max_spend_usd` the gate buys rounds (`gate.plan`) until it decides or the next round does not
   fit, reads the checks once on rounds 1 to K_c (`gate.k_c`, `gate.look`), and a re-run continues with the request's
@@ -196,10 +195,10 @@ runner's scorer is `hits(case, answer, trace=None)` (by default the run's trace,
   from its tokens and reported model.
   `markdown(verdict, base, candidate, costs)` writes the verdict, the two means, the rule, the cases, the configs, the
   set, how many base runs came from earlier jobs, the cost, the warning about models without a date and the cases that
-  got worse; the JSON report holds the verdict's fields plus the threshold, both config hashes, the set hash, the scorer
+  got worse; the JSON report holds the verdict's fields plus δ (`threshold_pp`), both config hashes, the set hash, the scorer
   version, whether it rescored, the cost, the hash of the price table, the budget, `models_without_date`, the runs per
   case and `base_reused`. `cost` leaves out runs marked `reused`: the cost counts what this job paid. CLI: `python -m
-  llm_release_gate.gate (--base FILE | --no-base) --candidate FILE [--threshold PP] [--relative] [--mean RULE] [--checks MODE]
+  llm_release_gate.gate (--base FILE | --no-base) --candidate FILE [--delta PP] [--alpha A] [--mean RULE] [--checks MODE]
   [--levels JSON] [--golden DIR] [--prices FILE]
   [--max-cost-per-run USD] [--max-latency S] [--latency-quantile Q] [--markdown FILE] [--json FILE]`; the exit code is
   the verdict's. `comment.py` posts the Markdown as one comment on a GitHub pull request or GitLab merge request, edits it on
@@ -283,7 +282,7 @@ flowchart LR
         scoring[scoring<br/>field_match, checks]
         store[(store: records JSONL<br/>+ raw responses)]
         compare[compare]
-        criterion[criterion<br/>naive rule, rule on checks]
+        criterion[criterion<br/>rule on the mean, rule on checks]
         prices[prices]
         report[report]
     end

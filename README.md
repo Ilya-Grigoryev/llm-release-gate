@@ -10,7 +10,7 @@ The gate runs each case several times and compares the two versions case by case
 
 ## Status
 
-Work in progress. Built: two rules on the mean, the naive one (one run per version against a fixed threshold, the default) and a betting rule over all runs that passes, blocks or stays inconclusive and says how many runs a pass would need, or buys rounds up to a money limit (`max_spend_usd`); the rule on checks, a permutation test over whole runs, read once, with critical and minor checks; a comment on every pull or merge request, cost and latency budgets, traces of agent runs, checks over the answer and the trace, any program as a pipeline, and a [dashboard](#dashboard) of the runs. Three projects use the gate, each in its own repository: [receipt-intake](https://github.com/Ilya-Grigoryev/receipt-intake) reads seller, date, address and total from receipt scans for a bookkeeping team (test receipts from [SROIE](https://rrc.cvc.uab.es/?ch=13), ICDAR 2019), from the OCR text or from the scan; [workbench-support](https://github.com/Ilya-Grigoryev/workbench-support) is the support agent of a coworking space, with tools on its booking system and its own test cases, alone on a ticket or in a chat with a simulated user; [telecom-support](https://github.com/Ilya-Grigoryev/telecom-support) is a mobile carrier's support agent built on the telecom domain of [tau2-bench](https://github.com/sierra-research/tau2-bench): tau2's agent, tools, tasks and evaluator, unchanged.
+Work in progress. Built: a betting rule on the mean over all runs (5 per version by default) that passes, blocks or stays inconclusive and says how many runs a pass would need, or buys rounds up to a money limit (`max_spend_usd`); the rule on checks, a permutation test over whole runs, read once, with critical and minor checks; a comment on every pull or merge request, cost and latency budgets, traces of agent runs, checks over the answer and the trace, any program as a pipeline, and a [dashboard](#dashboard) of the runs. Three projects use the gate, each in its own repository: [receipt-intake](https://github.com/Ilya-Grigoryev/receipt-intake) reads seller, date, address and total from receipt scans for a bookkeeping team (test receipts from [SROIE](https://rrc.cvc.uab.es/?ch=13), ICDAR 2019), from the OCR text or from the scan; [workbench-support](https://github.com/Ilya-Grigoryev/workbench-support) is the support agent of a coworking space, with tools on its booking system and its own test cases, alone on a ticket or in a chat with a simulated user; [telecom-support](https://github.com/Ilya-Grigoryev/telecom-support) is a mobile carrier's support agent built on the telecom domain of [tau2-bench](https://github.com/sierra-research/tau2-bench): tau2's agent, tools, tasks and evaluator, unchanged.
 
 [`docs/design.md`](docs/design.md) describes the parts, the flow of a merge request and the record of a run.
 
@@ -81,15 +81,17 @@ Each pipeline version is a YAML file: the program (`command`), model (a dated sn
 The runner runs the program K times per case of a golden set and appends one JSON record per call, stamped with the version's hash (`config_hash`), the set hash and the scorer version. A rerun pays only for what is missing. The runner retries rate limits, timeouts and server errors with backoff 1, 2, 4... s and stops when the account is out of quota. `--prices` prices the model steps in each record's `usage`. `<stem>.native.jsonl` is kept for raw provider responses, which nothing records yet.
 
 ```sh
-# in receipt-intake: the scan version on its golden set, 3 runs per receipt
-uv run --env-file .env llm-release-gate run --config configs/sroie-image.yaml --golden data/golden/sroie -k 3 --out runs/image.jsonl
+# in receipt-intake: the scan version on its golden set, 5 runs per receipt
+uv run --env-file .env llm-release-gate run --config configs/sroie-image.yaml --golden data/golden/sroie -k 5 --out runs/image.jsonl
 ```
 
-## The naive gate
+## The gate
 
-The first gate compares one run per version: it blocks when the candidate's mean score is lower than the base's by more than a threshold, 5 points by default (`--relative` reads it as a percentage of the base mean). It pairs the two files case by case and refuses files with different set hashes, different scorer versions or cases missing from one side. `--golden` rescores both sides from their saved answers with the current scorer, without calling the model.
+`gate` pairs two files of runs case by case and refuses files with different set hashes, different scorer versions or cases missing from one side. `--golden` rescores both sides from their saved answers with the current scorer, without calling the model.
 
-The rule on checks reads every run, up to 10 of each version, with a permutation test over whole runs. A run is every check of every case at one repetition, so checks that fail together stay together. The test splits the runs between the versions again in every possible way, or, above 2000 ways (7 + 7 runs, also 9 + 5 and 10 + 5, but not 10 + 4), the real split and 1999 random ones with seed 0, and takes, in each split, the smallest one-sided Fisher p over the checks. The gate names a check when it passed less often and at most half of `alpha` (0.025 by default) of the splits give some check a p as small as its own (step-down, Westfall and Young). A named check gives `quality fail` whatever the mean did; `--checks report` (`checks: report` in `gate.yaml`) only lists it. Checks broken in every run fail in one pattern, so any number of them can block. With one run of each version no check can block: at the default `alpha` a check broken in every run can block from 4 runs of each, at 4 any other check that passed in exactly 4 of the 8 runs in another pattern (one fixed in every run too) stops it, and the comment says both.
+The rule on the mean pairs run i of each case in the candidate with run i in the base and tests the differences by betting (Waudby-Smith and Ramdas). It passes once the runs show the candidate lost less than `--delta` points (5 by default), blocks once they show it lost more, and otherwise gives `inconclusive` with the number of runs a pass needs. It looks first after run 2, and its error bound holds however many runs you add. With one run per version you cannot tell a change from run-to-run noise; the gate dropped its single-run rule (`mean: naive`) in v0.1.0-dev.25.
+
+The rule on checks reads every run, up to 10 of each version, with a permutation test over whole runs. A run is every check of every case at one repetition, so checks that fail together stay together. The test splits the runs between the versions again in every possible way, or, above 2000 ways (7 + 7 runs, also 9 + 5 and 10 + 5, but not 10 + 4), the real split and 1999 random ones with seed 0, and takes, in each split, the smallest one-sided Fisher p over the checks. The gate names a check when it passed less often and at most half of `alpha` (0.025 by default) of the splits give some check a p as small as its own (step-down, Westfall and Young). A named check gives `quality fail` whatever the mean did; `--checks report` (`checks: report` in `gate.yaml`) only lists it. Checks broken in every run fail in one pattern, so any number of them can block. At the default `alpha` a check broken in every run can block from 4 runs of each version; at 4, any other check that passed in exactly 4 of the 8 runs in another pattern (one fixed in every run too) stops it. The default `k: 5` clears both limits, and the comment says when the runs fall short.
 
 `--prices` takes a YAML of `model: [input, output]` in USD per 1M tokens, or `[input, output, cached input]`, and adds what the decision cost: every successful call of both runs. An agent resends the whole dialog on every call, so most of its input is billed as cached; without the third price, cached tokens cost the full input price. For a traced record that means every model step, the user simulator's included.
 
@@ -195,11 +197,11 @@ apply to every pipeline, and a pipeline's own win:
 | `pipelines.NAME.config`, `.golden` | the version's config and the test set's directory, relative to the project |
 | `pipelines.NAME.manifest` | ids and hash the set must match, for a set built or fetched outside git |
 | `pipelines.NAME.inputs-url` | where the dashboard finds the set's other files (images): a URL with `{path}` or `{name}` |
-| `k` | runs per case and version, default 1; the naive rule reads the first run, the betting rule, the rule on checks and budgets all; ignored with `max_spend_usd` |
-| `max_spend_usd` | instead of `k`, with `mean: betting` and `prices`: the gate buys rounds until it decides or the next one would not fit in this many USD per job ([below](#adaptive-runs-a-money-limit-instead-of-k)) |
+| `k` | runs per case and version, default 5, at least 2; the rules and budgets read all of them; ignored with `max_spend_usd` |
+| `max_spend_usd` | instead of `k`, with `prices`: the gate buys rounds until it decides or the next one would not fit in this many USD per job ([below](#adaptive-runs-a-money-limit-instead-of-k)) |
 | `delta` | points of mean score the candidate may lose, default 5 |
-| `alpha` | how often the gate may block a candidate that is no worse, default 0.05, split between the rules; the naive rule takes no share ([below](#how-often-the-gate-may-be-wrong)) |
-| `mean` | `naive` (default): block when the first run's mean drops by more than `delta`; `betting`: pass when the runs show the loss is under `delta`, block when they show it is over, otherwise inconclusive with the number of runs a pass needs (from 2 runs; with δ 5 and 50 cases, a candidate that never differs from the base passes after 2, and noise needs more) |
+| `alpha` | how often the gate may block a candidate that is no worse, default 0.05, split between the rules ([below](#how-often-the-gate-may-be-wrong)) |
+| `mean` | `betting`, the default and only value: pass when the runs show the loss is under `delta`, block when they show it is over, otherwise inconclusive with the number of runs a pass needs (from 2 runs; with δ 5 and 50 cases, a candidate that never differs from the base passes after 2, and noise needs more). The gate refuses `naive` and says what to set |
 | `checks` | `block` (default): a check that got significantly worse over the runs blocks; `report`: it is only listed |
 | `levels` | `critical: [ids]` block even under `checks: report` and lead the comment; `minor: [ids]` stay out of the case score and only warn (⚠️ in the title, a CI annotation) when significantly worse, as normal checks under `checks: report` do once `levels` is set; `cases: {pattern: level}` for a case's checks, and a `minor` case leaves the mean. Ids take shell patterns (`assert-*`); a pattern that matches no check is named in the comment |
 | `prices` | YAML of `model: [input, output]` USD per 1M tokens, for costs and the cost budget |
@@ -210,12 +212,11 @@ apply to every pipeline, and a pipeline's own win:
 
 ### How often the gate may be wrong
 
-Under `mean: betting`, `alpha` is how often the gate may block a candidate that is no worse than the base. Each of
+`alpha` is how often the gate may block a candidate that is no worse than the base. Each of
 the two rules can block on its own, so the gate splits `alpha` between them: half to the betting rule on the mean, half
 to the rule on checks. If no check can block (`checks: report` without `critical` levels), the rule on the mean gets
 all of it. The betting rule's share also limits a second error: a candidate that lost more than `delta` and passes.
-Raise `alpha` to decide sooner, and more such losses pass. The naive rule takes no share; under `mean: naive` the rule
-on checks gets its half and the rest goes unused.
+Raise `alpha` to decide sooner, and more such losses pass.
 
 Each rule keeps its share under its own assumption. The betting rule needs runs that go wrong independently of each
 other. The rule on checks needs the runs of both versions to be interchangeable, as they are when the candidate behaves
@@ -249,7 +250,6 @@ With `max_spend_usd` you stop choosing `k`. The gate buys rounds, one run of eve
 decides or until the next round would not fit in the limit:
 
 ```yaml
-mean: betting
 prices: prices.yaml
 max_spend_usd: 5   # per pipeline and job; give it room, see below
 ```
@@ -282,7 +282,7 @@ drew every run independently, the gate kept `alpha` at every limit; with 20 % of
 between sessions (16.11.2026: twice a check on a receipt passed in all 5 runs of one job and failed in all 5 of a job
 hours later, on an unchanged version); runs of one job then share it, so treat that
 bound as optimistic until it is measured. A set with few cases needs many rounds for a pass when nothing changed (the
-table above), so give such a set more money or more cases. `max_spend_usd` needs `mean: betting` and a price for
+table above), so give such a set more money or more cases. `max_spend_usd` needs a price for
 every model the runs call.
 
 `setup` installs Python, uv and the project's locked environment. The gate action first comments that it is running (which also proves it can
