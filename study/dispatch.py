@@ -654,10 +654,13 @@ class Slot:
         for _, e, r, d in sorted(new, key=lambda x: x[0]):
             sides, _, fatal, _ = read_copy(d)
             prices = load_prices(APPS / e["repo"] / "prices.yaml")
-            if e["setting"] == "chain":
-                keys = {s: f"{e['repo']}:chain:{s}" for s in sides}
-                while len(sides) < 6:
-                    sides[f"missing-{len(sides)}"] = []
+            if e["setting"] == "chain":  # chain/<ref, / as _>/runs.jsonl per version
+                refs = {
+                    f"chain/{x.replace('/', '_')}/runs.jsonl": x
+                    for x in e["chain"].split(",")
+                }
+                sides = {s: sides.get(s, []) for s in refs}
+                keys = {s: f"{e['repo']}@{x}" for s, x in refs.items()}
             else:
                 sides = {
                     s: rs
