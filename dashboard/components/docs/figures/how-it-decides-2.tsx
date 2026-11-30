@@ -4,7 +4,7 @@ const W = 540, LEFT = 52, TOP = 30, PANEL = 200;
 const y = (v: number) => TOP + ((0.75 - v) / 0.4) * PANEL;
 const BASE = 150, CAND = 250;
 
-/** A blocked typo fix against the noise: the drop the naive rule blocked lies inside what the unchanged agent covers. */
+/** A blocked typo fix against the noise: the drop a single-run rule blocked lies inside what the unchanged agent covers. */
 export default function HowItDecides2() {
   return (
     <div>
@@ -27,7 +27,7 @@ export default function HowItDecides2() {
 
         <line x1={LEFT} x2={W - 12} y1={y(0.65)} y2={y(0.65)} stroke="var(--stop)" strokeWidth="1.5" strokeDasharray="6 5" />
         <text x={W - 12} y={y(0.65) - 8} textAnchor="end" fontSize="13" fill="var(--stop-ink)">
-          the naive rule blocks below this line (base − 5 points)
+          a single-run rule blocks below this line (base − 5 points)
         </text>
 
         <defs>

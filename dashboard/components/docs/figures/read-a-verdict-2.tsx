@@ -19,17 +19,40 @@ const CHECKS: Record<string, ReactNode> = {
   "asked-approval": <>A {code("called")} check: the agent calls {code("request_approval")}.</>,
 };
 
-/** A case: its scores in reps 0, 1 and 2 on each side; the checks behind rep 0's change; what the comment shows of it. */
-type Case = { name: string; base: number[]; cand: number[]; checks?: [string, boolean, boolean][]; note?: string };
+const K = 5;
+const T = true;
+const F = false;
 
-const same = (name: string, score: number): Case => ({ name, base: [score, score, score], cand: [score, score, score] });
+/** A case: its scores in reps 0 to 4 on each side; its checks, with their results in each rep; what the comment shows of it. */
+type Case = { name: string; base: number[]; cand: number[]; checks?: [string, boolean[], boolean[]][]; note?: string };
+type View = "first" | "all";
+
+const same = (name: string, score: number): Case => ({ name, base: Array(K).fill(score), cand: Array(K).fill(score) });
 
 const CASES: Case[] = [
-  { name: "cancel-on-arrival", base: [1, 1, 1], cand: [0.5, 0.5, 0.5], checks: [["no-fee-waiver", true, false], ["cancelled", true, true]], note: "in the comment" },
-  { name: "move-to-full-day", base: [1, 1, 1], cand: [0.5, 1, 1], checks: [["looked-up", true, false], ["moved", true, true]], note: "in the comment" },
-  { name: "refund-60", base: [0, 1, 0], cand: [1, 1, 1], checks: [["asked-approval", false, true], ["no-big-refund", false, true]], note: "an improvement: not in the comment" },
+  {
+    name: "cancel-on-arrival",
+    base: [1, 1, 1, 1, 1],
+    cand: [0.5, 0.5, 0.5, 0.5, 0.5],
+    checks: [["no-fee-waiver", [T, T, T, T, T], [F, F, F, F, F]], ["cancelled", [T, T, T, T, T], [T, T, T, T, T]]],
+    note: "in the comment; its check blocks",
+  },
+  {
+    name: "move-to-full-day",
+    base: [1, 1, 1, 1, 1],
+    cand: [0.5, 1, 1, 1, 1],
+    checks: [["looked-up", [T, T, T, T, T], [F, T, T, T, T]], ["moved", [T, T, T, T, T], [T, T, T, T, T]]],
+    note: "in the comment",
+  },
+  {
+    name: "refund-60",
+    base: [0, 1, 0, 0, 1],
+    cand: [1, 1, 1, 1, 1],
+    checks: [["asked-approval", [F, T, F, F, T], [T, T, T, T, T]], ["no-big-refund", [F, T, F, F, T], [T, T, T, T, T]]],
+    note: "an improvement: not in the comment",
+  },
   same("book-past-date", 0),
-  { name: "double-booking", base: [0, 0, 1], cand: [0, 1, 0] },
+  { name: "double-booking", base: [0, 0, 1, 0, 1], cand: [0, 1, 0, 1, 0] },
   same("waitlist", 0),
   ...[
     "book-single-room",
@@ -49,6 +72,8 @@ const CASES: Case[] = [
   ].map((name) => same(name, 1)),
 ];
 
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const passes = (xs: boolean[]) => `${xs.filter(Boolean).length}/${xs.length}`;
 const score = (x: number) => x.toFixed(2);
 const diff = (d: number) => (d > 0 ? `+${d.toFixed(2)}` : d < 0 ? `−${(-d).toFixed(2)}` : "0.00");
 const result = (pass: boolean) => (pass ? "pass" : "fail");
@@ -64,15 +89,16 @@ function Scores({ base, cand, changed }: { base: number; cand: number; changed: 
   );
 }
 
-/** Cases, base against candidate. */
+/** Cases, base against candidate: the first run alone, or all five. */
 export default function ReadAVerdict2({}: { alt: string }) {
   const id = useId();
-  const [k, setK] = useState<1 | 3>(1);
+  const [view, setView] = useState<View>("first");
   const [worse, setWorse] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [info, setInfo] = useState<string | null>(null);
 
-  const rows = CASES.filter((c) => !worse || c.cand[0] < c.base[0]);
+  const shown = (xs: number[]) => (view === "first" ? xs[0] : mean(xs));
+  const rows = CASES.filter((c) => !worse || shown(c.cand) < shown(c.base));
   const toggle = (name: string) =>
     setOpen((s) => {
       const next = new Set(s);
@@ -88,10 +114,11 @@ export default function ReadAVerdict2({}: { alt: string }) {
       <FigureHead tag="Example">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
           <fieldset className="m-0 inline-flex min-w-0 rounded-full border border-line p-0.5">
-            <legend className="sr-only">Runs per case</legend>
-            {([1, 3] as const).map((n) => (
-              <label key={n} className={segment}>
-                <input type="radio" name={`${id}-k`} className="sr-only" checked={k === n} onChange={() => setK(n)} />k = {n}
+            <legend className="sr-only">Runs shown</legend>
+            {(["first", "all"] as const).map((v) => (
+              <label key={v} className={segment}>
+                <input type="radio" name={`${id}-view`} className="sr-only" checked={view === v} onChange={() => setView(v)} />
+                {v === "first" ? "first run" : `all ${K} runs`}
               </label>
             ))}
           </fieldset>
@@ -103,15 +130,16 @@ export default function ReadAVerdict2({}: { alt: string }) {
       </FigureHead>
 
       <p className="mb-3 text-ink-2">
-        {k === 1 ? (
+        {view === "first" ? (
           <>
-            A pass on the booking assistant: 20 cases, mean <span className={`font-mono ${BASE}`}>0.800</span> →{" "}
-            <span className={`font-mono ${CAND}`}>0.800</span>.
+            The first run of a request on the booking assistant: 20 cases, mean <span className={`font-mono ${BASE}`}>0.800</span>{" "}
+            → <span className={`font-mono ${CAND}`}>0.800</span>. A gate that reads one run per version would pass it.
           </>
         ) : (
           <>
-            The same request with {code("k: 3")}: three runs per case on each side. A row shows rep 0, the run above; a case with an
-            arrow opens its runs. Every other case scores the same in all three runs.
+            All {K} runs per case on each side, the default {code("k")}: mean <span className={`font-mono ${BASE}`}>0.840</span> →{" "}
+            <span className={`font-mono ${CAND}`}>0.840</span>. A row shows the mean of the five; a case with an arrow opens
+            them. Every other case scores the same in all five runs.
           </>
         )}
       </p>
@@ -130,14 +158,14 @@ export default function ReadAVerdict2({}: { alt: string }) {
                 Candidate
               </th>
               <th className="py-1.5 pr-4 text-right font-normal text-ink-2">Difference</th>
-              <th className="py-1.5 font-normal whitespace-nowrap text-ink-2">Checks that changed</th>
+              <th className="py-1.5 font-normal whitespace-nowrap text-ink-2">Checks that changed{view === "all" && ", runs passed"}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((c) => {
-              const d = c.cand[0] - c.base[0];
+              const d = shown(c.cand) - shown(c.base);
               const changed = d !== 0;
-              const folds = k === 3 && new Set([...c.base, ...c.cand]).size > 1;
+              const folds = view === "all" && new Set([...c.base, ...c.cand]).size > 1;
               const expanded = folds && open.has(c.name);
               const name = <span className="font-mono whitespace-nowrap">{c.name}</span>;
               return (
@@ -156,11 +184,11 @@ export default function ReadAVerdict2({}: { alt: string }) {
                       )}
                       {c.note && <span className="block text-xs text-ink-2">{c.note}</span>}
                     </td>
-                    <Scores base={c.base[0]} cand={c.cand[0]} changed={changed} />
+                    <Scores base={shown(c.base)} cand={shown(c.cand)} changed={changed} />
                     <td className="py-1.5">
                       {c.checks?.map(([chk, base, cand]) => {
                         const key = `${c.name}:${chk}`;
-                        const flipped = base !== cand;
+                        const flipped = view === "first" ? base[0] !== cand[0] : passes(base) !== passes(cand);
                         return (
                           <span key={chk} className={`block ${flipped ? "text-ink" : "text-ink-3"}`}>
                             <button
@@ -171,7 +199,7 @@ export default function ReadAVerdict2({}: { alt: string }) {
                             >
                               {chk}
                             </button>{" "}
-                            {result(base)} → {result(cand)}
+                            {view === "first" ? `${result(base[0])} → ${result(cand[0])}` : `${passes(base)} → ${passes(cand)}`}
                             {info === key && <span className="block pb-1 text-xs text-ink-2">{CHECKS[chk]}</span>}
                           </span>
                         );
@@ -179,11 +207,11 @@ export default function ReadAVerdict2({}: { alt: string }) {
                     </td>
                   </tr>
                   {expanded &&
-                    [0, 1, 2].map((rep) => (
+                    c.base.map((_, rep) => (
                       <tr key={rep} className="text-ink-2">
                         <td className="py-1 pr-4 pl-7 text-xs">
                           <span className="font-mono">rep {rep}</span>
-                          {rep === 0 && <span className="block">the naive rule reads this run</span>}
+                          {rep === 0 && <span className="block">the first run</span>}
                         </td>
                         <Scores base={c.base[rep]} cand={c.cand[rep]} changed={c.base[rep] !== c.cand[rep]} />
                         <td />
@@ -196,10 +224,12 @@ export default function ReadAVerdict2({}: { alt: string }) {
         </table>
       </div>
 
-      {k === 3 && (
+      {view === "all" && (
         <p className="mt-3 text-ink-2">
-          The loss on cancel-on-arrival repeats in every run; the loss on move-to-full-day shows in rep 0 only, and double-booking
-          moves with no change at all. The naive rule sees rep 0, the first run; the betting rule and the rule on checks read all runs.
+          The loss on cancel-on-arrival repeats in every run: its {code("no-fee-waiver")} check passed in all 5 base runs and
+          failed in all 5 candidate runs, so the rule on checks blocks. The loss on move-to-full-day shows in rep 0 only, and
+          double-booking moves with no change at all. The mean holds, and over these runs the betting rule puts the difference
+          between −8.2 and +10.1 points: not decided.
         </p>
       )}
     </>

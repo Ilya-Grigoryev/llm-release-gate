@@ -50,13 +50,14 @@ pipelines:
   invoice:                        # names the comment and the artifact
     config: configs/invoice.yaml  # the version
     golden: golden/invoices       # its test set
-delta: 5                          # block when the mean score drops by more than 5 points
+delta: 5                          # the loss you accept, in points
 ```
 
-A case scores from 0 to 1 and the mean score is read in points out of 100, so with `delta: 5` a drop from 0.82 to 0.76
-blocks. Each version runs once per case, so a request can block or pass by chance ([How it
-decides](/docs/how-it-decides)). To let the gate run each version until it can tell, add `mean: betting`, a price file
-and a money limit per request, `max_spend_usd` ([Adaptive runs](/docs/how-it-decides#adaptive-runs-a-money-limit-instead-of-k)).
+A case scores from 0 to 1 and the mean score is read in points out of 100, so `delta: 5` accepts a loss of 0.05, such
+as 0.82 to 0.78. Each version runs 5 times per case (`k`); the gate passes when the runs show a loss smaller than
+`delta`, blocks when they show a larger one, and otherwise answers `inconclusive` with the runs a pass needs ([How it
+decides](/docs/how-it-decides)). To let the gate buy runs until it can tell, add a price file and a money limit per
+request, `max_spend_usd` ([Adaptive runs](/docs/how-it-decides#adaptive-runs-a-money-limit-instead-of-k)).
 Other fields are optional ([Reference](/docs/reference#gate-yaml)), and the rules come from the target branch's
 `gate.yaml`. **Check:**
 
@@ -483,7 +484,7 @@ Push your branch and open a pull request. The job posts one comment and edits it
 
 **The first time**, the target branch has no version to compare with: the candidate runs alone and the job passes.
 
-<Fig id="start-2" caption={"The first comment. Nothing to compare with yet, so the job passes and the comment reports the candidate's score."} alt={"A comment on the pull request titled \"Release gate: no base version\". It says the target branch has no version of this pipeline yet, so there is nothing to compare with, and that the candidate scores 1.000 on 1 case, with the short hashes of the config and the test set."} />
+<Fig id="start-2" caption={"The first comment. Nothing to compare with yet, so the job passes and the comment reports the candidate's score."} alt={"A comment on the pull request titled \"Release gate: no base version\". It says the target branch has no version of this pipeline yet, so there is nothing to compare with, and that the candidate scores 1.000 on 1 case over 5 runs, with the short hashes of the config and the test set."} />
 
 If the target branch is not a uv project yet, the comment reads "The target branch's project could not be prepared."
 (`infra error`): merge `pyproject.toml` and `uv.lock` in a pull request of their own first.
@@ -501,7 +502,8 @@ each outcome and what to do next.
 
 ## Next steps
 
-- **Write more cases.** One case sees only its own input ([Write tests](/docs/write-tests)). A request that edits the
+- **Write more cases.** One case sees only its own input ([Write tests](/docs/write-tests)), and with one case a pass
+  needs about 96 runs of each version even when nothing changed; with 30 cases, the default 5 are enough. A request that edits the
   test set gets `set changed`: a maintainer reviews the cases and merges over the check.
 - **Add prices and budgets** to see what a decision cost and to block a candidate that is too expensive or too slow
   ([How it decides](/docs/how-it-decides#budgets-cost-and-latency)).

@@ -72,9 +72,9 @@ export default function Limits1({}: { alt: string }) {
             one broken case among <M>20</M> (exactly <M>5</M> points).
           </Out>
           <p className="rounded-md border border-line px-2 py-1.5">
-            <span className="font-bold text-ink">Naive rule, the default:</span> one run per version, so noise can push a drop
-            over or under <M>delta</M>. <span className="font-bold text-ink">Betting rule:</span> every run and a range; it can
-            answer “not sure yet”.
+            <span className="font-bold text-ink">Rule on the mean:</span> every run and a range around the difference; near{" "}
+            <M>delta</M> it answers “not sure yet” until the runs tell. One run per version would let noise push a drop over
+            or under <M>delta</M>.
           </p>
         </Stop>
       </ol>

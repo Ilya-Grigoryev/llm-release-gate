@@ -5,8 +5,8 @@ export const metadata = { title: "Reference" };
 # Reference
 
 The exact names of what you write for the gate and what it writes back, for release `v0.1.0-dev.24`. Tables labelled
-"from … .schema.json" are built from the JSON Schemas the gate validates against. The gate decides with a rule on the
-mean, naive by default or betting, and the rule on checks ([How it decides](/docs/how-it-decides)).
+"from … .schema.json" are built from the JSON Schemas the gate validates against. The gate decides with the betting
+rule on the mean and the rule on checks ([How it decides](/docs/how-it-decides)).
 
 ## Terms
 
@@ -40,16 +40,14 @@ pipelines:
   booking:
     config: configs/booking.yaml
     golden: golden/booking
-    k: 3                                  # this pipeline's own setting wins
-    mean: betting                         # reads all 3 runs; can answer inconclusive
+    k: 10                                 # this pipeline's own setting wins
     levels: {critical: [no-fee-waiver], minor: [steps]}
     budgets: {cost_per_run_usd: 0.02, latency_s: 30}  # replaces the top-level budgets as a whole
   support:
     config: configs/support.yaml
     golden: golden/support
-    mean: betting
     max_spend_usd: 4                      # instead of k: rounds until it decides or $4 per job is spent
-k: 1
+k: 5
 delta: 5
 prices: prices.yaml
 budgets:
@@ -86,16 +84,16 @@ What the schema does not say:
   ([Why](/docs/how-it-decides#where-the-bases-runs-come-from))
 - **`alpha`**: comes from the target branch, like `delta`. Below 0.5 so that the rule on the mean, which may get all of
   it, keeps a share below 0.5 ([How it decides](/docs/how-it-decides#how-often-the-gate-may-be-wrong)).
-- **`max_spend_usd`**: comes from the target branch, like `delta`; per pipeline and job. It needs `mean: betting` and
-  `prices` with a price for every model the runs call; otherwise the job ends in `infra error` and says why. The first
+- **`max_spend_usd`**: comes from the target branch, like `delta`; per pipeline and job. It needs `prices` with a price
+  for every model the runs call; otherwise the job ends in `infra error` and says why. The first
   round always runs, to learn its price, so a limit below one round still buys one. A re-run continues with the
   request's own pairs of runs for 14 days, with or without `base_max_age_hours`; without `--cache`, the action's
   artifacts or `actions: read` it starts over, and the comment says so ([Adaptive runs](/docs/how-it-decides#adaptive-runs-a-money-limit-instead-of-k)).
-- **`delta`**: points out of 100; under the naive rule a drop of exactly `delta` passes. Only `gate --relative` makes it
-  relative, and only for the naive rule.
-- **`mean`**: `betting` takes its first look after 2 runs of each version, so with `k: 1` it can only answer
-  `inconclusive` ([How it decides](/docs/how-it-decides#the-betting-rule-every-run-three-answers)). It needs `delta`
-  above 0 and below 100; otherwise every job ends in `infra error`, as it does when every case is `minor`.
+- **`delta`**: points out of 100.
+- **`mean`**: `betting`, the only value. The gate dropped the single-run rule, `mean: naive`, in v0.1.0-dev.25: a
+  `gate.yaml` that still names it fails to load and says what to set. The betting rule takes its first look after 2
+  runs of each version, so `k` starts at 2 ([How it decides](/docs/how-it-decides#the-betting-rule-every-run-three-answers)).
+  When every case is `minor`, nothing is left for the mean and every job ends in `infra error`.
 - **`levels`**: a check's level in a case is, first match wins: `minor` when the case's pattern says `minor`; `critical`
   when a `critical` pattern matches the check; `minor` when a `minor` pattern does; the level of the case's first
   matching pattern; else `normal`. Patterns are shell-style (`*`, `?`, `[ab]`). Where check ids are positions, such as
@@ -389,18 +387,18 @@ missing runs.
 |---|---|
 | `--config FILE` | the version's config; required |
 | `--golden DIR` | the test set; required |
-| `-k K` | runs per case; default 1 |
+| `-k K` | runs per case; default 1 (`pr` passes `k` from `gate.yaml`, 5 by default) |
 | `--out FILE` | the JSONL file to append to; required |
 | `--workers N` | runs in parallel; default 4 |
 | `--prices FILE` | prices each model step of a trace and stamps `prices_hash` |
 
 ```sh
-uv run --env-file .env llm-release-gate run --config configs/invoice.yaml --golden golden/invoices -k 3 --out runs/invoice.jsonl
+uv run --env-file .env llm-release-gate run --config configs/invoice.yaml --golden golden/invoices -k 5 --out runs/invoice.jsonl
 ```
 
 ### gate
 
-Compares two files of runs case by case with a rule on the mean and the rule on checks. It gives `infra error` for different set hashes, cases on
+Compares two files of runs case by case with the betting rule on the mean and the rule on checks. It gives `infra error` for different set hashes, cases on
 one side only, different scorer versions (unless `--golden` rescores both) and, for a model name without a date that both asked for, different reported models ([why](/docs/how-it-decides#where-the-bases-runs-come-from)).
 
 | Flag | Meaning |
@@ -408,16 +406,15 @@ one side only, different scorer versions (unless `--golden` rescores both) and, 
 | `--base FILE` | the base version's runs; this or `--no-base` is required |
 | `--no-base` | no base version yet: report the candidate alone and exit 0 |
 | `--candidate FILE` | the candidate version's runs; required |
-| `--threshold PP` | `delta` in points: the naive rule blocks a larger drop, the betting rule tests the loss against it; default 5 |
-| `--relative` | read `--threshold` as a percentage of the base mean; naive rule only, `infra error` with another |
-| `--alpha A` | how often the gate may block a candidate that is no worse: half to the betting rule on the mean, half to the rule on checks, all to the rule on the mean when no check can block; the naive rule takes no share; above 0 and below 0.5, default 0.05 |
-| `--mean RULE` | `naive` (default): the first run of each case; `betting`: every run, with pass, block or `inconclusive`; the other names `--help` lists are variants of the betting rule, for experiments |
+| `--delta PP` | the loss in points that matters: pass if the runs show a smaller one, block if they show a larger one; above 0 and below 100, default 5 |
+| `--alpha A` | how often the gate may block a candidate that is no worse: half to the rule on the mean, half to the rule on checks, all to the rule on the mean when no check can block; above 0 and below 0.5, default 0.05 |
+| `--mean RULE` | `betting` (default): every run, with pass, block or `inconclusive`; the other names `--help` lists are variants of it, for experiments |
 | `--checks MODE` | `block` (default): a check that got significantly worse blocks; `report`: it is only listed, unless it is critical |
 | `--levels JSON` | critical and minor checks, with the keys of `levels` in `gate.yaml`, e.g. `'{"critical": ["no-*"], "minor": ["steps"]}'`; `minor` and `cases` need `--golden` |
 | `--golden DIR` | rescore both versions' saved answers with the current scorer, without calling the model |
 | `--prices FILE` | add the cost of the decision |
 | `--max-cost-per-run USD` | budget: the candidate's mean cost per run; needs `--prices` |
-| `--max-spend USD` | adaptive runs (`pr` passes `max_spend_usd`): reads the rounds both versions finished, the checks and budgets on rounds 1 to K_c only (5 by default, 2 when no check can block), and writes `spent_usd`, `stop` and `adaptive.next_rounds` to the JSON; needs a betting `--mean` and `--prices` |
+| `--max-spend USD` | adaptive runs (`pr` passes `max_spend_usd`): reads the rounds both versions finished, the checks and budgets on rounds 1 to K_c only (5 by default, 2 when no check can block), and writes `spent_usd`, `stop` and `adaptive.next_rounds` to the JSON; needs `--prices` |
 | `--max-latency S` | budget: seconds for the candidate's latency quantile; blocks only when its whole interval lies above |
 | `--latency-quantile Q` | the quantile for `--max-latency`; default 0.95 |
 | `--json FILE` | write the verdict as JSON |
@@ -499,7 +496,7 @@ a cached directory.
 | 0 | `unchanged` | `pr` only: equal version hashes and none of the [changes that run every pipeline](#gate-yaml); nothing ran |
 | 0 | no base version (`outcome: "no base"`) | the target branch has no version of this pipeline: the candidate runs alone and does not block |
 | 10 | `quality fail` | the rule on the mean blocked, or a check that may block got significantly worse: a normal or critical one under `checks: block`, a critical one under `checks: report` |
-| 11 | `inconclusive` | the betting rule could not decide with these runs and no check blocked; or a request removes or renames a pipeline: each `pr` step that would exit 0 or 13 exits 11, and the comments get a note. The naive rule never gives it |
+| 11 | `inconclusive` | the betting rule could not decide with these runs and no check blocked; or a request removes or renames a pipeline: each `pr` step that would exit 0 or 13 exits 11, and the comments get a note |
 | 12 | `budget fail` | quality passed; a cost or latency limit did not |
 | 13 | `set changed` | `pr` only: it would exit 0, but the request changes the test set the target branch's `gate.yaml` names: the files git tracks under `golden` (a submodule by its commit), the `manifest`, or the set itself when both trees hold it. `set_change` says what changed |
 | 20 | `infra error` | the runs cannot be compared, a step could not run, or the gate failed |
@@ -537,14 +534,14 @@ paid for also go up as `llm-release-gate-runs-NAME-VERSION-SET` (16 characters o
 | Field | Meaning |
 |---|---|
 | `outcome`, `exit_code` | the outcome and its code |
-| `base_mean`, `candidate_mean` | the mean score, 0 to 1, over each case's first run (naive rule) or over the paired runs (betting rule); `null` for a side that did not run |
-| `diff_pp`, `limit_pp` | candidate minus base, in points; the naive rule's largest passing drop, or `delta` under the betting rule |
+| `base_mean`, `candidate_mean` | the mean score, 0 to 1, over the paired runs; `null` for a side that did not run |
+| `diff_pp`, `limit_pp` | candidate minus base, in points; `delta` |
 | `rule` | the rule on the mean, in words; the rule on checks is in `checks` |
 | `cases`, `worse` | the number of cases; those that scored lower, as `[case, base, candidate]`, largest drop first |
-| `runs` | runs of each version the rule on the mean read: 1 under the naive rule |
-| `threshold_pp`, `relative` | the threshold as given |
-| `alpha` | `{gate, mean, checks}`: `alpha` as given and the shares of the betting rule on the mean and of the checks that may block; a share is `null` for the naive rule or when no check can block |
-| `mean` | the betting rule's verdict, `null` under the naive rule: `name` (as given to `--mean`), `method`, `outcome` (`pass`, `block`, `inconclusive`), `delta`, `alpha` (per side), `cases`, `runs`, `decided_at` (the run of each version at which it decided; `null` if it did not), `diff`, `lower` and `upper` (a range at 1 − 2 × `alpha`: 95 % at 0.025), `worse` (a pass shown worse than the base), `runs_for_pass` (runs of each version a candidate that never differs from the base needs; `null` above 10 000), `nonzero` (paired case runs whose scores differ), `similar_cases` (a 95 % normal range over cases, for cases like these; report only, `null` with one case). `lower` and `upper` are taken at the run that decided, or at the last run. `delta`, `diff`, `lower`, `upper` and `similar_cases` are shares of the score: 0.05 is 5 points |
+| `runs` | runs of each version the rule on the mean read |
+| `threshold_pp` | `delta` as given |
+| `alpha` | `{gate, mean, checks}`: `alpha` as given and the shares of the rule on the mean and of the checks that may block; `checks` is `null` when no check can block |
+| `mean` | the betting rule's verdict: `name` (as given to `--mean`), `method`, `outcome` (`pass`, `block`, `inconclusive`), `delta`, `alpha` (per side), `cases`, `runs`, `decided_at` (the run of each version at which it decided; `null` if it did not), `diff`, `lower` and `upper` (a range at 1 − 2 × `alpha`: 95 % at 0.025), `worse` (a pass shown worse than the base), `runs_for_pass` (runs of each version a candidate that never differs from the base needs; `null` above 10 000), `nonzero` (paired case runs whose scores differ), `similar_cases` (a 95 % normal range over cases, for cases like these; report only, `null` with one case). `lower` and `upper` are taken at the run that decided, or at the last run. `delta`, `diff`, `lower`, `upper` and `similar_cases` are shares of the score: 0.05 is 5 points |
 | `checks` | the rule on checks, a test over whole runs: `outcome` (`pass`, `block`, `report`), `mode`, `alpha`, `test` (`whole runs`), `runs` (`[base, candidate]` runs it read, at most 10 each), `cut` (later runs were left out), `splits` (splits of the runs it compared, the real one included), `seed` (of the random splits, used above 2000 splits: from 7 + 7 runs, also 9 + 5 and 10 + 5; 0), `can_block` (whether a check broken in every run could block with these run counts), `weak` (one more split as bad as the real one stops a break: with every split taken, any other check that passed in exactly as many runs as the base had, in another pattern), `runs_to_block` (runs of each version from which on, up to 10, a check broken in every run can block; `null` if 10 cannot), `checked`, `one_sided` (`[case, check]` scored on one side only: in the splits, never named), `broken` (`case`, `check`, `level`, `base` and `candidate` as `[passes, runs]`, `p` (one-sided Fisher), `p_min` (the smallest Fisher p those runs allow), `adjusted` (the share of splits as bad, step-down: named at `alpha` or below)). With `levels`, only the checks that may block. `null` when no run has check results, or when `levels` leave no check that may block |
 | `levels` | `levels` as given; `null` without them |
 | `spent_usd`, `stop`, `adaptive` | with `max_spend_usd`: this job's spend; why it stopped (`decided`, `limit`, `rounds`, or `null` while it buys more); and `adaptive`: `max_spend_usd`, `k_c`, `rounds`, `next_rounds`, `next_round_usd`, `resume`, the rounds and dollars to K_c and to a pass at the pace so far. `null` otherwise |
@@ -563,10 +560,11 @@ paid for also go up as `llm-release-gate-runs-NAME-VERSION-SET` (16 characters o
 | `set_change` | `pr` only: how the request changes the test set, `null` if it does not or the target branch names no set of this pipeline. `files` (paths from the project, tracked under `golden` or the manifest, whose content differs), `added`, `removed` and `edited` (case ids: from both sets when both trees hold them, with inputs only one side has left out; else from the `ids` of a changed manifest, and `edited` stays empty), `manifest` (`changed`, `removed`, or `null`), and `outcome`, the verdict on the request's set (`pass`, `unchanged`, `no base` under `set changed`) |
 
 `unchanged` writes only `outcome`, `exit_code`, the three hashes, `set_change`, and `base_mean`, `candidate_mean` and
-`diff_pp` as `null`. `set changed` keeps the fields of the verdict it replaces, named in `set_change.outcome`. `no base` has no `limit_pp`, `rule`, `cases`, `worse`, `runs`, `threshold_pp`, `relative`, `alpha`, `mean`, `checks`,
+`diff_pp` as `null`. `set changed` keeps the fields of the verdict it replaces, named in `set_change.outcome`. `no base` has no `limit_pp`, `rule`, `cases`, `worse`, `runs`, `threshold_pp`, `alpha`, `mean`, `checks`,
 `levels`, `checks_mode`, `checks_reported`, `warnings`, `minor_cases`, `levels_unmatched` or `rescored`; its
 `base_mean`, `diff_pp`, `base_config` and (with prices) `cost_usd.base` are `null`, `runs_per_case.base` is `0`, and
-it has no `base_reused`.
+it has no `base_reused`. Verdicts of the naive rule, from v0.1.0-dev.24 and earlier, have `mean` and `alpha.mean` as
+`null` and a `relative` field; the dashboard still shows them.
 
 ## The record of a run
 

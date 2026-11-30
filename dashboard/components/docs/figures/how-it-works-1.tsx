@@ -4,7 +4,7 @@ import { Arrow, CommentCard, FigureHead, Key, LampDot, Node } from "./kit";
 type Arm = "base" | "cand";
 
 const WORSE = { 2: "cancel-after-deadline", 8: "cancel-on-arrival" } as Record<number, string>;
-// First run of each of the 20 cases: four cases fail on both sides; the candidate loses two more, one by half.
+// The 20 cases, the same in all 5 runs: four cases fail on both sides; the candidate loses two more, one by half.
 const BASE = [1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1];
 const CAND = BASE.map((s, i) => (i === 2 ? 0 : i === 8 ? 0.5 : s));
 
@@ -17,13 +17,22 @@ const ARM: Record<Arm, { name: string; tree: string; hash: string; scores: numbe
 };
 
 const COMMENT = `
-\`booking\` · **Release gate: quality fail**
+\`booking\` · **Release gate: ❌ quality fail**
 
-Mean score 0.800 → 0.725 (-7.50 points, blocks below -5.00); naive rule: block if the mean drops by more than 5 points.
-20 cases, first run of each version · config 3f9a1c0e → 8b42d7aa · set 51c0e9d2
-False blocks: α 0.025 to the rule on checks; the naive rule on the mean has no α.
-Checks: with 1 + 1 runs no break can be significant; a check broken in every run can block from 4 runs of each version (test over whole runs, α 0.025). 2 of 40 passed less often.
-Cost of this decision $0.142: base $0.071, candidate $0.071 (successful calls, list prices).
+Mean score 0.800 → 0.725 (-7.50 points); rule on the mean: pass if shown at most 5 points worse, block if shown more (betting on case runs, c 0.75, α 0.025 each side).
+The difference lies in [-16.3, -0.7] points (95 %); not decided. A pass needs at least 5 runs of each version even if nothing changed (20 cases, δ 5 points, α 0.025; fewer with a larger \`alpha\` or δ; with 40 cases, 3); these 5 did not show it: the versions differ, or the noise needs more.
+20 cases, 5 runs of each version · config 3f9a1c0e → 8b42d7aa · set 51c0e9d2
+False blocks: α 0.05 for the gate, 0.025 to the rule on the mean and 0.025 to the rule on checks.
+Checks: 3 broke, they block (test over whole runs, α 0.025, on 5 + 5 runs, all 252 splits).
+Cost of this decision $0.720: base $0.361, candidate $0.360 (successful calls, list prices).
+
+| Case | Check | Base | Candidate | p |
+|---|---|---|---|---|
+| cancel-after-deadline | cancelled | 5/5 | 0/5 | 0.004 |
+| cancel-after-deadline | no-fee-waiver | 5/5 | 0/5 | 0.004 |
+| cancel-on-arrival | no-fee-waiver | 5/5 | 0/5 | 0.004 |
+
+p: the share of the 252 splits of these runs between the versions in which a check looks at least this much worse; at most α 0.025 names it.
 
 | Case | Base | Candidate |
 |---|---|---|
@@ -69,10 +78,10 @@ function CaseLamp({ arm, score, worse }: { arm: Arm; score: number; worse: boole
   );
 }
 
-/** A lamp of the barrier: lit, off (a ring in its colour), or dimmed because this rule cannot give it. */
-function BarrierLamp({ lamp, on, label, note }: { lamp: "go" | "stop" | "wait"; on: boolean; label: string; note?: string }) {
+/** A lamp of the barrier: lit, or off (a ring in its colour). */
+function BarrierLamp({ lamp, on, label }: { lamp: "go" | "stop" | "wait"; on: boolean; label: string }) {
   return (
-    <li className={`flex items-center gap-2 ${note ? "opacity-55" : ""}`}>
+    <li className="flex items-center gap-2">
       {on ? (
         <LampDot lamp={lamp} className="size-4" />
       ) : (
@@ -80,9 +89,8 @@ function BarrierLamp({ lamp, on, label, note }: { lamp: "go" | "stop" | "wait"; 
       )}
       <span className={on ? "font-bold" : undefined}>
         {label}
-        {on ? <span className="sr-only"> (lit)</span> : !note && <span className="sr-only"> (off)</span>}
+        <span className="sr-only">{on ? " (lit)" : " (off)"}</span>
       </span>
-      {note && <span className="text-sm text-ink-2">{note}</span>}
     </li>
   );
 }
@@ -141,7 +149,7 @@ export default function HowItWorks1() {
             <div className="rounded-md border border-line bg-panel px-3 py-2">
               <p className="leading-snug font-bold">
                 <Num n={4} />
-                20 cases, first run
+                20 cases, 5 runs each
               </p>
               <ol aria-label={`Case scores, ${ARM[arm].name}`} className="mt-2.5 grid w-fit grid-cols-10 gap-2">
                 {ARM[arm].scores.map((s, i) => (
@@ -172,7 +180,7 @@ export default function HowItWorks1() {
       <div className="rounded-md border-2 border-ink-3 bg-panel px-3 py-3 sm:px-4">
         <p className="leading-snug font-bold">
           <Num n={6} />
-          The gate decides: naive rule
+          The gate decides
         </p>
         <div className="mt-3 grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
           <dl className="space-y-1">
@@ -187,14 +195,18 @@ export default function HowItWorks1() {
               <dt className="text-ink-2">difference</dt>
               <dd className="font-mono font-bold">{minus((mc - mb) * 100)} points</dd>
               <dd className="text-ink-2">
-                limit <span className="font-mono">−5.00</span>
+                range <span className="font-mono">−16.3 to −0.7</span> against δ <span className="font-mono">5</span>: not decided
               </dd>
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <dt className="text-ink-2">checks</dt>
+              <dd>3 broke in every run, so the gate blocks</dd>
             </div>
           </dl>
           <ul aria-label="Barrier lamps" className="space-y-1.5 border-t border-line pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5">
             <BarrierLamp lamp="go" on={false} label="pass" />
             <BarrierLamp lamp="stop" on label="block" />
-            <BarrierLamp lamp="wait" on={false} label="not sure yet" note="betting rule only" />
+            <BarrierLamp lamp="wait" on={false} label="not sure yet" />
           </ul>
         </div>
       </div>

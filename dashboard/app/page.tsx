@@ -9,26 +9,15 @@ import { HeroIntro, HeroRails, LampsReveal } from "@/components/home/motion";
 export const metadata: Metadata = { title: { absolute: "Release gate" } };
 
 const SCENE_ALT =
-  "Two trains, main and the request, pass the same cases, then their tracks join into one. When the request passes, its train takes the joined track and a barrier stops main's; when it is blocked, it is the other way round. Example 1, invoice reader, newer model snapshot: main 0.925, request 0.900, a drop of 2.5 points, pass; one case went from 1.00 to 0.75. Example 2, booking assistant, shorter system prompt: main 0.800, request 0.500, a drop of 30 points, block; the three cases where the assistant acts for someone other than the caller went from 1 to 0. Example 3, booking assistant, README and CI changes: unchanged, nothing ran. Example 4, support chat, typo fixes: main 0.700, request 0.600, a drop of 10 points, block. In the author's measurement, one unchanged version of a support agent scored between 0.4 and 0.7 on the same 10 cases over 11 runs, so a drop like this is most likely noise.";
+  "Two trains, main and the request, pass the same cases, then their tracks join into one. When the request passes, its train takes the joined track and a barrier stops main's; when it is blocked, it is the other way round; when the gate is not sure yet, barriers stop both. Example 1, invoice reader, newer model snapshot: main 0.925, request 0.920 over 11 rounds bought within a money limit, pass; one case lost a field in 2 of 11 runs. Example 2, booking assistant, shorter system prompt: main 0.800, request 0.500 over 5 runs, block; the three cases where the assistant acts for someone other than the caller went from 1 to 0 in every run. Example 3, booking assistant, README and CI changes: unchanged, nothing ran. Example 4, support chat, typo fixes: main 0.640, request 0.620 over 5 runs, not sure yet; the first run of each alone, 0.700 and 0.600, shows a drop of 10 points. In the author's measurement, one unchanged version of a support agent scored between 0.4 and 0.7 on the same 10 cases over 11 runs.";
 
-const ANSWERS: { lamp: Lamp; name: string; today: ReactNode; planned: ReactNode }[] = [
-  {
-    lamp: "go",
-    name: "Pass",
-    today: "The mean score is at most δ points below the base's, on one run per version.",
-    planned: "Several runs show a loss smaller than δ.",
-  },
-  {
-    lamp: "stop",
-    name: "Block",
-    today: "The mean score drops by more than δ points, on one run per version.",
-    planned: "Several runs show a loss larger than δ.",
-  },
+const ANSWERS: { lamp: Lamp; name: string; when: ReactNode }[] = [
+  { lamp: "go", name: "Pass", when: "The runs show a loss smaller than δ." },
+  { lamp: "stop", name: "Block", when: "The runs show a loss larger than δ, or a check passed significantly less often." },
   {
     lamp: "wait",
     name: "Not sure yet",
-    today: null,
-    planned: "The runs cannot tell a loss of δ from noise yet. The comment says how many runs a pass needs; with max_spend_usd the gate buys them up to that limit.",
+    when: "The runs cannot tell a loss of δ from noise yet. The comment says how many runs a pass needs; with max_spend_usd the gate buys them up to that limit.",
   },
 ];
 
@@ -131,7 +120,7 @@ export default function Home() {
             <Figure
               framed={false}
               alt={SCENE_ALT}
-              caption="The pull requests are made up. Where one changes the app, each version runs the same ten cases once, and the gate blocks a drop in the mean score of more than 5 points (today's rule)."
+              caption="The pull requests are made up. Where one changes the app, both versions run the same ten cases 5 times (the default k), or buy rounds up to a money limit; δ is 5 points."
             >
               <GateScene />
             </Figure>
@@ -142,37 +131,27 @@ export default function Home() {
           <H2 id="answers">Three answers</H2>
           <LampsReveal>
             <div className="mt-8 overflow-hidden rounded-lg border border-line bg-panel">
-              <div className="hidden grid-cols-[13rem_1fr_1fr] gap-x-8 border-b border-line px-6 py-2.5 text-sm text-ink-2 md:grid">
+              <div className="hidden grid-cols-[13rem_1fr] gap-x-8 border-b border-line px-6 py-2.5 text-sm text-ink-2 md:grid">
                 <span>Answer</span>
-                <span>Naive rule (default)</span>
-                <span>
-                  Betting rule (<Code>mean: betting</Code>)
-                </span>
+                <span>When</span>
               </div>
-              {ANSWERS.map(({ lamp, name, today, planned }) => (
-                <div key={name} className="grid gap-x-8 gap-y-2 border-line px-5 py-5 not-last:border-b sm:px-6 md:grid-cols-[13rem_1fr_1fr]">
+              {ANSWERS.map(({ lamp, name, when }) => (
+                <div key={name} className="grid gap-x-8 gap-y-2 border-line px-5 py-5 not-last:border-b sm:px-6 md:grid-cols-[13rem_1fr]">
                   <div className="flex items-center gap-3 self-start">
                     <span data-lamp className="inline-flex">
                       <LampDot lamp={lamp} className="size-4" />
                     </span>
                     <span className="font-display text-xl font-bold">{name}</span>
                   </div>
-                  <p className={today ? "" : "text-ink-3"}>
-                    <span className="mr-1.5 text-sm text-ink-2 md:hidden">Naive rule:</span>
-                    {today ?? "Never: one run decides."}
-                  </p>
-                  <p className="text-ink-2">
-                    <span className="mr-1.5 text-sm md:hidden">Betting rule:</span>
-                    {planned}
-                  </p>
+                  <p>{when}</p>
                 </div>
               ))}
             </div>
           </LampsReveal>
           <p className="mt-6 max-w-[68ch]">
             <strong>δ</strong> (delta) is the loss you accept, 5 points by default, set in <Code>gate.yaml</Code> on the target
-            branch. The default rule runs each version once, so noise alone can block a request, as in the support chat example;
-            the betting rule runs both versions several times and decides only on proof.{" "}
+            branch. The gate runs both versions 5 times by default and decides only when the runs show it. A gate that runs each
+            version once lets noise alone block a request: in the support chat example, the first runs differ by 10 points.{" "}
             <A href="/docs/how-it-decides">How it decides</A> shows the author&apos;s measurement.
           </p>
         </section>

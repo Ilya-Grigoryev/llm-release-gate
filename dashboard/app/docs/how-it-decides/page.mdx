@@ -21,30 +21,31 @@ the author's runs, a one-call extraction pipeline on 30 documents moved by less 
 
 ## Why one run is not enough
 
-A pull request to the same agent that only fixed typos in its instructions scored 0.60 against 0.70 for the base, and
-the naive rule blocked it. One run of each version cannot tell whether that loss is real: the unchanged agent moved
-between 0.40 and 0.70 by itself.
+A pull request to the same agent that only fixed typos in its instructions scored 0.60 against 0.70 for the base, one
+run each, and the gate's former single-run rule blocked it. One run of each version cannot tell whether that loss is
+real: the unchanged agent moved between 0.40 and 0.70 by itself.
 
-<Fig id="how-it-decides-2" caption={"A pull request that only fixed typos scored 10 points lower and was blocked. The unchanged agent alone covered 30 points, so one run of each version cannot say whether the drop is real."} alt={"The base scored 0.70 and the typo fix 0.60, a drop of 10 points; the naive rule blocks drops of more than 5 points, so it blocked. Both scores lie inside the range 0.40 to 0.70 that the same agent covered on its own, with nothing in it changed."} />
+<Fig id="how-it-decides-2" caption={"A pull request that only fixed typos scored 10 points lower on one run and was blocked by a single-run rule. The unchanged agent alone covered 30 points, so one run of each version cannot say whether the drop is real."} alt={"The base scored 0.70 and the typo fix 0.60, a drop of 10 points; a rule that compares one run per version and blocks drops of more than 5 points blocked it. Both scores lie inside the range 0.40 to 0.70 that the same agent covered on its own, with nothing in it changed."} />
 
-Equally, a base run that lands low can let a worse candidate pass. The [betting rule](#the-betting-rule-every-run-three-answers)
-reads every run instead.
+Equally, a base run that lands low can let a worse candidate pass. So the gate runs both versions several times, and
+the [betting rule](#the-betting-rule-every-run-three-answers) reads every run.
 
-## The default: the naive rule and the rule on checks
+## What the gate does
 
 On every pull request that changes the version, the gate:
 
-1. has both versions' runs on the request's test set, `k` per case (default 1), the base's from an earlier job when
-   they are recent; the naive rule reads the first run of each case, the rule on checks every run;
+1. has both versions' runs on the request's test set, `k` per case (default 5), the base's from an earlier job when
+   they are recent; both rules read every run;
 2. returns `infra error` (exit 20) unless both sides have the same set hash, the same scorer and a result for every
    case;
 3. takes each version's mean score and computes the difference in points: 100 × (candidate mean − base mean);
-4. blocks with `quality fail` (exit 10) when the difference is below −`delta`, 5 points by default;
+4. passes, blocks with `quality fail` (exit 10) or answers `inconclusive` (exit 11) by
+   [the betting rule](#the-betting-rule-every-run-three-answers), against `delta`, 5 points by default;
 5. blocks with `quality fail` too when a check passed significantly less often in the candidate's runs than in the
    base's ([the rule on checks](#the-rule-on-checks-whole-runs), at half of
-   [`alpha`](#how-often-the-gate-may-be-wrong), 0.025 by default). With one run of each version this cannot happen: at
-   the default `alpha` a check broken in every run can block from 4 runs of each. `checks: report` only lists it, and
-   [levels](#critical-and-minor-checks) set which checks may block;
+   [`alpha`](#how-often-the-gate-may-be-wrong), 0.025 by default). At the default `alpha` a check broken in every run
+   can block from 4 runs of each version. `checks: report` only lists it, and [levels](#critical-and-minor-checks) set
+   which checks may block;
 6. checks the [budgets](#budgets-cost-and-latency), if you set any.
 
 ```yaml
@@ -52,8 +53,8 @@ pipelines:
   support:
     config: configs/support.yaml   # the version
     golden: golden/support         # its test set
-k: 1        # runs per case and version; the mean uses the first, checks all
-delta: 5    # block when the mean score drops by more than 5 points
+k: 5        # runs per case and version (the default); both rules read all of them
+delta: 5    # the loss you accept, in points (the default)
 ```
 
 The rules come from the target branch's `gate.yaml`, so raising `delta` in a pull request does not loosen its own gate
@@ -92,8 +93,8 @@ checks that passed less often without naming them.
 
 ## The betting rule: every run, three answers
 
-With `mean: betting` the gate reads every run of both versions, and `delta` (δ in the figures) becomes the loss you
-accept, set before you see any results. The rule answers one of three things:
+The rule on the mean reads every run of both versions, and `delta` (δ in the figures) is the loss you accept, set
+before you see any results. The rule answers one of three things:
 
 - **pass**: the runs show that the candidate loses less than `delta`. When they also show it is worse than the base,
   the comment warns.
@@ -102,14 +103,13 @@ accept, set before you see any results. The rule answers one of three things:
   roughly what the missing runs cost.
 
 ```yaml
-k: 5            # runs per case and version, at least 2; the betting rule reads them all
+k: 5            # runs per case and version, at least 2
 delta: 5        # the loss you accept, in points
-mean: betting   # the default is naive
 ```
 
 The rule pairs run 1 of a case in the candidate with run 1 of the same case in the base, run 2 with run 2, and so on,
-so a hard case is hard on both sides. It takes its first look after 2 runs of each version, so with `k: 1` it can only
-answer `inconclusive`. Then it looks again after every run, and the first look that shows a side decides.
+so a hard case is hard on both sides. It takes its first look after 2 runs of each version, which is why `k` starts at
+2. Then it looks again after every run, and the first look that shows a side decides.
 
 However many looks the rule takes over the same runs, the chance of a wrong pass, where the candidate in truth loses
 more than `delta` on these cases, stays at most the rule's share of `alpha`; the same holds for a wrong block. At the
@@ -146,7 +146,6 @@ With `max_spend_usd` you stop choosing `k`. The gate buys rounds, one run of eve
 decides or until the next round would not fit in the limit:
 
 ```yaml
-mean: betting
 prices: prices.yaml
 max_spend_usd: 5   # per pipeline and job; give it room, see below
 ```
@@ -185,17 +184,16 @@ a set more money or more cases.
 ## How often the gate may be wrong
 
 Each of the two rules can block on its own, so the gate's chance of blocking a candidate that is no worse adds up over
-both. Under `mean: betting`, `alpha` in `gate.yaml` sets that sum, 0.05 by default, and the gate splits it:
+both. `alpha` in `gate.yaml` sets that sum, 0.05 by default, and the gate splits it:
 
 ```yaml
 alpha: 0.05   # the whole gate: 0.025 to the rule on the mean, 0.025 to the rule on checks
 ```
 
-- With `mean: betting` and checks that may block, each rule gets half.
+- With checks that may block, each rule gets half.
 - If no check can block (`checks: report` without `critical` levels), the rule on the mean gets all of it.
 - The betting rule's share covers both of its errors: a wrong block, and a wrong pass of a candidate that lost more
   than `delta`. Raising `alpha` to decide sooner lets more such losses pass.
-- The naive rule takes no share; under `mean: naive` the rule on checks gets its half and the rest goes unused.
 
 Each rule keeps its share under its own assumption: runs that go wrong independently for the betting rule,
 interchangeable runs for the rule on checks ([The rule on checks](#the-rule-on-checks-whole-runs)). The comment says
@@ -267,8 +265,8 @@ Reuse has two prices:
   configuration the provider reported changed between repeats of the same request, and the level of noise differed
   between two days. Within the age limit, such a shift counts as an effect of your change. With
   `base_max_age_hours: 0` both versions run together, and a shift that hits both cancels out.
-- **Shared luck.** Every request within the age limit compares with the same base runs. With one run per case, a lucky
-  or unlucky base run moves all their verdicts the same way. Use `0` when you count the gate's errors across requests.
+- **Shared luck.** Every request within the age limit compares with the same base runs, so a lucky or unlucky base run
+  moves all their verdicts the same way. Use `0` when you count the gate's errors across requests.
 
 The gate never reuses runs when the request changes `prepare` or when the target branch has no valid `gate.yaml`. It
 takes one model name for one model, with or without a date: Anthropic's ids from Claude 4.6 on are fixed snapshots, while
@@ -305,16 +303,15 @@ gpt-5.4-mini-2026-03-17: [0.75, 4.50, 0.075]
 
 **Latency.** The gate blocks only when a 95 % interval around the quantile of the candidate's run latencies (0.95 by
 default) lies wholly above the limit: with 10 runs, at least three must be over it. A run with no answer is an error,
-not a latency, and with `k` above 1 the interval is narrower than it should be.
+not a latency, and the runs of one case are not independent, so the interval is narrower than it should be.
 
 A budget only turns a quality pass into `budget fail` (exit 12).
 
 ## What a pass means
 
-A pass means, on your cases and under the target branch's rules: the rule on the mean passed, no check that may block
-got significantly worse over the runs, and the candidate was not shown over any budget you set. Under the naive rule,
-the candidate's first run had a mean score no more than `delta` points below the base's; under the betting rule, the
-runs showed a loss smaller than `delta`. It does not mean:
+A pass means, on your cases and under the target branch's rules: the runs showed a loss smaller than `delta`, no check
+that may block got significantly worse over the runs, and the candidate was not shown over any budget you set. It does
+not mean:
 
 - **The change is safe on new inputs.** The gate answers only for your cases.
 - **Nothing got worse.** Losses smaller than `delta` pass and can add up, a minor check only warns, and a mean that

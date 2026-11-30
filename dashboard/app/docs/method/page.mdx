@@ -12,7 +12,7 @@ nothing.
 
 In the [author's measurement](/docs/how-it-decides#the-same-version-answers-differently), a support agent with its
 config, prompts and code unchanged ran its 10 cases 11 times; its mean score ranged from 0.4 to 0.7, 30 points, six
-times the gate's default threshold of 5 points. A one-call extraction application on 30 documents moved its mean by
+times the gate's default `delta` of 5 points. A one-call extraction application on 30 documents moved its mean by
 less than 2 points over 10 repetitions. Noise depends on the application, so a gate has to measure it rather than
 assume it.
 
@@ -22,7 +22,7 @@ These are drafts.
 
 1. **Design.** How should a release gate for LLM applications be designed so that one tool fits any application, from
    a single model call to a tool-using agent, and a team can adapt it with little effort?
-2. **Decision rule.** Under run-to-run noise, how do the naive rule, a statistical rule, the same rule with adaptive
+2. **Decision rule.** Under run-to-run noise, how do a single-run rule, a statistical rule, the same rule with adaptive
    extra runs, and the rules of existing tools compare in false blocks, missed regressions and cost per decision?
 3. **Noise.** How does run-to-run noise change from a single call to a multi-step agent and a chat with a simulated
    user, and does that change which rule a team should use?
@@ -31,7 +31,7 @@ These are drafts.
 
 **1. The tool.** A release gate that a team sets up with a few files: how to run the application, its cases with
 checks, and one `gate.yaml` with the rules. Built today: the runner, traces, 16 kinds of checks, one JSON protocol for
-any program, the naive rule and a betting rule on the mean, the rule on checks with critical and minor checks, budgets,
+any program, a betting rule on the mean over 5 runs of each version by default, the rule on checks with critical and minor checks, budgets,
 and a GitHub Action that comments the verdict. Adaptive runs up to a money limit are built; an anchor comparison is planned.
 
 **2. Evidence for the decision rules (planned, stage D):** how often each rule blocks a harmless change, misses a
@@ -63,9 +63,9 @@ The decisions below answer the first research question; D-numbers are the thesis
 
 ## Decisions: deciding under noise
 
-These answer the second research question. By default the gate uses the naive rule with a fixed `delta` (δ), 5 points
-by default, and the rule on checks; `mean: betting` turns on the statistical rule. The anchor and running more on its
-own are planned; the rest is built.
+These answer the second research question. The gate uses a statistical rule on the mean with a fixed `delta` (δ), 5
+points by default, and the rule on checks, both over 5 runs of each version by default. Until v0.1.0-dev.25 its default
+was a single-run rule, which cannot tell a drop from noise (D-036). The anchor is planned; the rest is built.
 
 - **Both versions run on the same cases, in the same job** (D-007, D-018, D-033, built), so a case's difficulty and a
   shift in the service between sessions cancel out. With `base_max_age_hours` above 0 the base's runs come from earlier
@@ -99,8 +99,8 @@ Planned for stage D; no results yet.
 - **Where the truth comes from.** The same version against itself (A/A), where any block is a false block; mutants,
   small deliberate breaks caught only if the gate blocks them; and real, harmless edits, whose right answer is not
   decided yet.
-- **Rules compared.** The naive rule, the betting rule with and without adaptive extra runs, and the rules of
-  existing tools.
+- **Rules compared.** A single-run rule (the gate's former default), the betting rule with and without adaptive extra
+  runs, and the rules of existing tools.
 - **Data.** Recorded runs (K runs of each of N cases) from a single call to an agent in a chat, resampled by a
   simulator without model calls. A held-out pool from a different calendar week confirms the main results.
 - **Measures.** Harmless changes blocked, regressions missed, decisions left "not sure yet" at the run limit, and the

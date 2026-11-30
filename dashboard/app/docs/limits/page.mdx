@@ -48,23 +48,23 @@ Say your booking assistant (a made-up example) may refund up to €30 without a 
 refunds of €20 and €60: raising the limit to €40 changes nothing any case sees. Changes outside the version stay unseen
 too ([What it catches](/docs/what-it-catches#what-it-cannot-see)).
 
-<Fig id="limits-1" caption={"A change can change the verdict only if it is part of the version, a case exercises it, and the drop it causes is larger than `delta` (or, over at least 4 runs of each version at the default `alpha`, a check breaks). With the default naive rule and one run per version, noise can push a drop over or under `delta`."} alt={"Three conditions in a row. First, the change must be part of the version: documentation, CI, gate.yaml, ignored paths and data outside the repository are not. Second, a case must exercise it: raising a refund limit from \u20ac30 to \u20ac40 is invisible when no case asks for an amount between them. Third, with one run per version, the mean score must drop by more than delta: one broken case among 20 lowers the mean by exactly 5 points, which passes at the default delta. With the default naive rule and one run per version, run-to-run noise can push a drop over or under delta."} />
+<Fig id="limits-1" caption={"A change can change the verdict only if it is part of the version, a case exercises it, and the runs show a drop larger than `delta` or a check that breaks (from 4 runs of each version at the default `alpha`). Near `delta` the rule on the mean answers \"not sure yet\" until the runs tell."} alt={"Three conditions in a row. First, the change must be part of the version: documentation, CI, gate.yaml, ignored paths and data outside the repository are not. Second, a case must exercise it: raising a refund limit from \u20ac30 to \u20ac40 is invisible when no case asks for an amount between them. Third, the runs must show a drop larger than delta, or a broken check: one broken case among 20 lowers the mean by exactly 5 points, which the rule on the mean cannot tell from the default delta; the rule on checks blocks it from 4 runs of each version. A gate that reads one run per version lets run-to-run noise push a drop over or under delta."} />
 
-## By default it decides on one run per version
+## Noise costs runs
 
-The default naive rule compares each version's mean score over the first run of each case and blocks when the
-candidate's is lower by more than `delta` points. In the author's measurement on a support agent, one unchanged version on the same 10 tasks
-had a spread of 30 points over 11 runs, and twice the same version, run as base and as candidate in one job, differed by
-10 points. So a block or a pass can be noise. With `base_max_age_hours` above 0, requests within the age limit compare
+In the author's measurement on a support agent, one unchanged version on the same 10 tasks had a spread of 30 points
+over 11 runs, and twice the same version, run as base and as candidate in one job, differed by 10 points. A gate that
+reads one run per version blocks or passes on such noise, so this one runs each version 5 times by default and decides
+only when the runs show it. With `base_max_age_hours` above 0, requests within the age limit compare
 with the same base runs, so one noisy base run moves all their verdicts. The chance of an answer may also move between
 sessions: on 16.11.2026 a check on a receipt passed in all 5 runs of one job and failed in all 5 of a job hours
 later, twice, on an unchanged version, and runs of one job then share that chance. The rules count each run as fresh evidence, so their shares of wrong verdicts are
 optimistic until that is measured. A loss smaller than `delta` passes, so small losses add up unseen. The
-rule on checks reads every run but cannot block on one run per version: at the default `alpha` a check broken in every run needs 4 runs of each.
+rule on checks needs at least 4 runs of each version to block at the default `alpha`.
 
-`mean: betting` reads every run and answers `inconclusive` when the runs show neither a pass nor a block. The comment
-then says how many runs a pass needs at least. With few cases that number is large, noise adds more, and every run
-costs model calls. With `max_spend_usd` the gate buys those runs itself until the limit is spent; a pass still needs round
+The rule on the mean answers `inconclusive` when the runs show neither a pass nor a block. The comment then says how
+many runs a pass needs at least. With few cases that number is large, noise adds more, and every run costs model
+calls: when nothing changed, `k: 5` is enough for a set of 30 cases, while a set of 10 needs 10 runs. With `max_spend_usd` the gate buys those runs itself until the limit is spent; a pass still needs round
 5 while checks may block, and a set of 10 cases needs about 10 rounds when nothing changed
 ([Adaptive runs](/docs/how-it-decides#adaptive-runs-a-money-limit-instead-of-k)). Planned: an anchor version that only a
 person moves.
@@ -81,8 +81,8 @@ The table compares only how each tool decides that a new version is worse, as do
 
 | Tools | What their documentation describes | Compared with this gate |
 |---|---|---|
-| Evaluation frameworks: promptfoo, Braintrust, Inspect AI, LangSmith | writing and running evaluations with repeated runs; some compare against a baseline | none describes a built-in rule that separates a drop from noise; this gate's default does not either, `mean: betting` does |
-| Small statistical gates (2026): statgate, assay-evals, pytest-probability, flipcheck | a statistical test or interval around the difference, paired case by case; some add a margin of loss, a "not sure" outcome or more runs where unclear | this gate has one too, `mean: betting`, but not as its default. Their base is an earlier report, a last passing run or the workflow's choice; this gate runs the target branch's version itself, or reuses its runs from the last few days |
+| Evaluation frameworks: promptfoo, Braintrust, Inspect AI, LangSmith | writing and running evaluations with repeated runs; some compare against a baseline | none describes a built-in rule that separates a drop from noise; this gate's rule on the mean does |
+| Small statistical gates (2026): statgate, assay-evals, pytest-probability, flipcheck | a statistical test or interval around the difference, paired case by case; some add a margin of loss, a "not sure" outcome or more runs where unclear | this gate has one too, the betting rule. Their base is an earlier report, a last passing run or the workflow's choice; this gate runs the target branch's version itself, or reuses its runs from the last few days |
 | ease.ml/ci (Renggli et al., MLSys 2019) | a CI system accepting a new model only when a statistical condition against the old one holds | statistical gates predate LLMs; LLMs add that one version answers differently from run to run |
 
 statgate, assay-evals and flipcheck report checks of their decisions on synthetic or simulated data. This gate has no

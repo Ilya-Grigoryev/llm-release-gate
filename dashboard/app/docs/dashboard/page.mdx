@@ -15,9 +15,10 @@ per gate run, and a table of the gate runs, newest first; each pipeline's gate r
 run: any gap is run-to-run noise. In the author's measurement on a support agent, one version, left as it was, ran 11
 times on the same 10 cases, and its mean score ranged from 0.4 to 0.7.
 
-**A gate run.** The verdict and its rule, both mean scores, the difference and the limit, each side's cost and the
-hashes. Below, every case, the changed ones first, with the checks that changed. With `k` above 1, the table averages a
-case's runs; the naive rule reads only the first, the betting rule and the rule on checks all of them.
+**A gate run.** The verdict and its rule, both mean scores, the difference with the rule's range, each side's cost and
+the hashes. Below, every case, the changed ones first, with the checks that changed; the table averages a case's runs.
+A verdict from v0.1.0-dev.24 or earlier may come from the gate's former naive rule, which read only the first run; the
+page then shows its limit and says so.
 
 **A case.** Its input and expected answer, then both versions side by side, run by run: score, model, tokens,
 time, retries and errors, the answer, every check, the steps and the final state.

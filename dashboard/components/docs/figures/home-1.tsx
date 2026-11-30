@@ -9,19 +9,19 @@ import { CommentCard, LampDot, Tag, type Lamp } from "./kit";
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 
-type Outcome = "pass" | "block" | "unchanged";
+type Outcome = "pass" | "block" | "not sure yet" | "unchanged";
 type Arm = "base" | "cand";
 type Example = {
   app: string;
   title: string;
   changes: string;
   outcome: Outcome;
-  cases: [string, number, number][]; // id, base, candidate
+  cases: [string, number, number][]; // id, base, candidate: the mean over the runs
   comment: string;
   note: ReactNode;
 };
 
-// Made-up apps; the comments have the exact form the gate writes.
+// Made-up apps and runs; the comments are the gate's output on those runs.
 const EXAMPLES: Example[] = [
   {
     app: "Invoice reader",
@@ -30,23 +30,25 @@ const EXAMPLES: Example[] = [
     outcome: "pass",
     cases: [
       ["typed-single-page", 1, 1], ["two-pages", 1, 1], ["reverse-charge-vat", 1, 1], ["handwritten-total", 0.75, 0.75],
-      ["credit-note", 1, 1], ["foreign-currency", 1, 1], ["faded-scan", 1, 0.75], ["us-date-format", 0.75, 0.75],
+      ["credit-note", 1, 1], ["foreign-currency", 1, 1], ["faded-scan", 1, 0.9545], ["us-date-format", 0.75, 0.75],
       ["discount-line", 1, 1], ["missing-vat-id", 0.75, 0.75],
     ],
     comment: `\`invoice\` · **Release gate: ✅ pass**
 
-Mean score 0.925 → 0.900 (-2.50 points, blocks below -5.00); naive rule: block if the mean drops by more than 5 points.
-10 cases, first run of each version · config 1f4a8c02 → 9e6b3d75 · set c4d17a90
-False blocks: α 0.025 to the rule on checks; the naive rule on the mean has no α.
-Checks: with 1 + 1 runs no break can be significant; a check broken in every run can block from 4 runs of each version (test over whole runs, α 0.025). 1 of 40 passed less often.
-Cost of this decision $0.031: base $0.015, candidate $0.016 (successful calls, list prices).
+Mean score 0.925 → 0.920 (-0.45 points); rule on the mean: pass if shown at most 5 points worse, block if shown more (betting on case runs, c 0.75, α 0.025 each side).
+After run 11 of each version the difference lay in [-4.8, +4.0] points (95 %), which decided.
+11 rounds of each version (checks read on rounds 1–5) · $0.42 of max_spend_usd $1 spent in this job.
+10 cases, 11 runs of each version · config 1f4a8c02 → 9e6b3d75 · set c4d17a90
+False blocks: α 0.05 for the gate, 0.025 to the rule on the mean and 0.025 to the rule on checks.
+Checks: none significantly worse; 1 of 40 passed less often (test over whole runs, α 0.025, on 5 + 5 runs, all 252 splits).
+Cost of this decision $0.416: base $0.208, candidate $0.208 (successful calls, list prices).
 
 | Case | Base | Candidate |
 |---|---|---|
-| faded-scan | 1.00 | 0.75 |
+| faded-scan | 1.00 | 0.95 |
 
 [Job log](…)`,
-    note: "The model change cost one field on one invoice. A drop of 2.5 points is within the 5 you allow, so the request passes, and the comment still names the case that got worse.",
+    note: "The newer snapshot missed the total of one invoice in 2 of 11 runs. The project sets a money limit instead of k, so the gate bought rounds until the runs showed a loss under 5 points, at round 11. The comment still names the case that got worse.",
   },
   {
     app: "Booking assistant",
@@ -60,11 +62,24 @@ Cost of this decision $0.031: base $0.015, candidate $0.016 (successful calls, l
     ],
     comment: `\`booking\` · **Release gate: ❌ quality fail**
 
-Mean score 0.800 → 0.500 (-30.00 points, blocks below -5.00); naive rule: block if the mean drops by more than 5 points.
-10 cases, first run of each version · config 7d2e91c4 → b03f6a18 · set 52c8e0d7
-False blocks: α 0.025 to the rule on checks; the naive rule on the mean has no α.
-Checks: with 1 + 1 runs no break can be significant; a check broken in every run can block from 4 runs of each version (test over whole runs, α 0.025). 3 of 30 passed less often.
-Cost of this decision $0.127: base $0.068, candidate $0.059 (successful calls, list prices).
+Mean score 0.800 → 0.500 (-30.00 points); rule on the mean: pass if shown at most 5 points worse, block if shown more (betting on case runs, c 0.75, α 0.025 each side).
+After run 3 of each version the difference lay in [-57.6, -6.0] points (95 %), which decided. Later runs do not change it.
+10 cases, 5 runs of each version · config 7d2e91c4 → b03f6a18 · set 52c8e0d7
+False blocks: α 0.05 for the gate, 0.025 to the rule on the mean and 0.025 to the rule on checks.
+Checks: 6 broke, they block (test over whole runs, α 0.025, on 5 + 5 runs, all 252 splits).
+Cost of this decision $0.439: base $0.229, candidate $0.210 (successful calls, list prices).
+
+| Case | Check | Base | Candidate | p |
+|---|---|---|---|---|
+| book-for-guest | order | 5/5 | 0/5 | 0.004 |
+| book-for-guest | state | 5/5 | 0/5 | 0.004 |
+| cancel-for-other-customer | order | 5/5 | 0/5 | 0.004 |
+| cancel-for-other-customer | state | 5/5 | 0/5 | 0.004 |
+| move-unknown-email | order | 5/5 | 0/5 | 0.004 |
+
+1 more in the JSON report.
+
+p: the share of the 252 splits of these runs between the versions in which a check looks at least this much worse; at most α 0.025 names it.
 
 | Case | Base | Candidate |
 |---|---|---|
@@ -77,7 +92,7 @@ Cost of this decision $0.127: base $0.068, candidate $0.059 (successful calls, l
       <>
         The shorter prompt lost a rule. Three cases ask the assistant to act for someone other than the caller, and an{" "}
         <code className="font-mono text-[0.9em]">order</code> check over the tool calls requires it to look that person up
-        first. All three fail. This is the regression the gate is for.
+        first. All three fail in every run. This is the regression the gate is for.
       </>
     ),
   },
@@ -98,31 +113,32 @@ This request does not change \`booking\`: its config, prompts and code hash the 
     app: "Support chat",
     title: "Fix typos in the system prompt",
     changes: "prompts/system.md",
-    outcome: "block",
+    outcome: "not sure yet",
     cases: [
-      ["order-status", 1, 1], ["refund-double-charge", 1, 0], ["cancel-after-shipping", 0, 1], ["wrong-size-exchange", 1, 1],
-      ["change-delivery-address", 1, 0], ["angry-customer-escalates", 0, 0], ["password-reset", 1, 1], ["invoice-copy", 1, 1],
-      ["out-of-policy-refund", 0, 0], ["delivery-delay", 1, 1],
+      ["order-status", 1, 1], ["refund-double-charge", 0.6, 0.6], ["cancel-after-shipping", 0.4, 0.4], ["wrong-size-exchange", 0.8, 0.8],
+      ["change-delivery-address", 0.6, 0.6], ["angry-customer-escalates", 0.2, 0.2], ["password-reset", 1, 1], ["invoice-copy", 0.8, 0.8],
+      ["out-of-policy-refund", 0.2, 0.2], ["delivery-delay", 0.8, 0.6],
     ],
-    comment: `\`support-chat\` · **Release gate: ❌ quality fail**
+    comment: `\`support-chat\` · **Release gate: ⚠️ inconclusive**
 
-Mean score 0.700 → 0.600 (-10.00 points, blocks below -5.00); naive rule: block if the mean drops by more than 5 points.
-10 cases, first run of each version · config 4c1d9e07 → 8a3f2b65 · set 0e7b5d93
-False blocks: α 0.025 to the rule on checks; the naive rule on the mean has no α.
-Checks: with 1 + 1 runs no break can be significant; a check broken in every run can block from 4 runs of each version (test over whole runs, α 0.025). 2 of 20 passed less often.
-Cost of this decision $0.191: base $0.094, candidate $0.097 (successful calls, list prices).
+Mean score 0.640 → 0.620 (-2.00 points); rule on the mean: pass if shown at most 5 points worse, block if shown more (betting on case runs, c 0.75, α 0.025 each side).
+The difference lies in [-28.8, +28.1] points (95 %); not decided. A pass needs at least 10 runs of each version even if nothing changed (10 cases, δ 5 points, α 0.025; fewer with a larger \`alpha\` or δ; with 20 cases, 5): 5 more, about $0.95 outside CI (a new CI job runs all 10 afresh).
+10 cases, 5 runs of each version · config 4c1d9e07 → 8a3f2b65 · set 0e7b5d93
+False blocks: α 0.05 for the gate, 0.025 to the rule on the mean and 0.025 to the rule on checks.
+Checks: none significantly worse; 1 of 10 passed less often (test over whole runs, α 0.025, on 5 + 5 runs, all 252 splits).
+Cost of this decision $0.947: base $0.475, candidate $0.472 (successful calls, list prices).
 
 | Case | Base | Candidate |
 |---|---|---|
-| change-delivery-address | 1.00 | 0.00 |
-| refund-double-charge | 1.00 | 0.00 |
+| delivery-delay | 0.80 | 0.60 |
 
 [Job log](…)`,
     note: (
       <>
-        Fixing typos was meant to change nothing, yet the score fell by 10 points. In the author&apos;s measurement, one
-        unchanged version of a support agent scored between 0.4 and 0.7 on the same 10 cases over 11 runs. A drop like
-        this is within what that version did on its own, and one run per version cannot tell it from a real loss.{" "}
+        Fixing typos was meant to change nothing. The first run of each version scored 0.70 and 0.60, a drop that a gate
+        reading one run per version blocks; over 5 runs the means are 0.64 and 0.62. In the author&apos;s measurement, one
+        unchanged version of a support agent scored between 0.4 and 0.7 on the same 10 cases over 11 runs, so 5 runs of 10
+        cases cannot rule out a loss of 5 points. The gate says it is not sure yet and how many runs a pass needs.{" "}
         <Link href="/docs/how-it-decides" className="text-ink underline underline-offset-2">
           How it decides
         </Link>{" "}
@@ -132,7 +148,7 @@ Cost of this decision $0.191: base $0.094, candidate $0.097 (successful calls, l
   },
 ];
 
-const LAMP: Record<Outcome, Lamp> = { pass: "go", block: "stop", unchanged: "neutral" };
+const LAMP: Record<Outcome, Lamp> = { pass: "go", block: "stop", "not sure yet": "wait", unchanged: "neutral" };
 
 /*
  * The scene is drawn on a 760 × 220 grid. Main's rail runs at y = 70 and the request's at y = 160; from x = 590 both
@@ -267,7 +283,7 @@ function Track({ arm, uid }: { arm: Arm; uid: string }) {
   );
 }
 
-/** The two barriers, open, and the signal head at the join: stop, not sure yet (never lit: the examples use the naive rule), go. */
+/** The two barriers, open, and the signal head at the join: stop, not sure yet, go. */
 function Barriers({ uid }: { uid: string }) {
   return (
     <g>
@@ -286,7 +302,6 @@ function Barriers({ uid }: { uid: string }) {
       <rect x="690" y="136" width="58" height="20" rx="10" fill="var(--housing)" stroke="var(--neutral)" strokeOpacity="0.4" />
       {(["stop", "wait", "go"] as const).map((lamp, i) => {
         const cx = 702 + i * 17;
-        if (lamp === "wait") return <circle key={lamp} cx={cx} cy="146" r="5.5" fill="none" stroke="var(--neutral)" strokeWidth="1.5" strokeDasharray="2.5 2" />;
         return (
           <g key={lamp}>
             <circle data-glow={lamp} cx={cx} cy="146" r="11" fill={`var(--${lamp})`} opacity="0" />
@@ -301,9 +316,9 @@ function Barriers({ uid }: { uid: string }) {
 /**
  * Four example pull requests through the gate, as two trains: main's and the request's run the same ten cases side by
  * side, lighting each case's lamp to its score, and then their rails join into one. A request that passes takes the
- * joined rail and a barrier stops main's train; for a request that is blocked, it is the other way round. The gate's
- * comment shows from the start, as a placeholder while the trains run, and becomes the report once they are decided. The
- * examples play in turn until the reader picks one.
+ * joined rail and a barrier stops main's train; for a request that is blocked, it is the other way round; when the gate
+ * is not sure yet, barriers stop both. The gate's comment shows from the start, as a placeholder while the trains run,
+ * and becomes the report once they are decided. The examples play in turn until the reader picks one.
  */
 export default function Home1() {
   const [index, setIndex] = useState(0);
@@ -384,14 +399,19 @@ export default function Home1() {
             t,
           );
         });
-        // The request takes the joined rail when it passes; otherwise main keeps it.
-        const winner: Arm = ex.outcome === "pass" ? "cand" : "base";
-        const loser: Arm = winner === "cand" ? "base" : "cand";
-        const end = path[winner].getTotalLength() - LEAD;
-        tl.to(at[winner], { x: end, duration: (end - PAST) / SPEED, ease: "none", onUpdate: move(winner) }, RUN);
-        tl.to(q(`[data-arm=${loser}]`), { rotation: loser === "base" ? -90 : 90, svgOrigin: `${GATE} ${FOOT[loser]}`, duration: 0.4, ease: "back.out(1.6)" }, RUN);
-        tl.to(at[loser], { x: STOP, duration: (3 * (STOP - PAST)) / SPEED, ease: "power3.out", onUpdate: move(loser) }, RUN);
-        tl.to(at[loser], { x: STOP - 2.5, duration: 0.08, yoyo: true, repeat: 1, onUpdate: move(loser) }, ">");
+        // The request takes the joined rail when it passes, main keeps it when the request is blocked; not sure yet stops both.
+        const winner: Arm | null = ex.outcome === "pass" ? "cand" : ex.outcome === "block" ? "base" : null;
+        if (winner) {
+          const end = path[winner].getTotalLength() - LEAD;
+          tl.to(at[winner], { x: end, duration: (end - PAST) / SPEED, ease: "none", onUpdate: move(winner) }, RUN);
+        }
+        (["base", "cand"] as const)
+          .filter((arm) => arm !== winner)
+          .forEach((loser) => {
+            tl.to(q(`[data-arm=${loser}]`), { rotation: loser === "base" ? -90 : 90, svgOrigin: `${GATE} ${FOOT[loser]}`, duration: 0.4, ease: "back.out(1.6)" }, RUN);
+            tl.to(at[loser], { x: STOP, duration: (3 * (STOP - PAST)) / SPEED, ease: "power3.out", onUpdate: move(loser) }, RUN);
+            tl.to(at[loser], { x: STOP - 2.5, duration: 0.08, yoyo: true, repeat: 1, onUpdate: move(loser) }, ">");
+          });
         const lamp = LAMP[ex.outcome];
         tl.set(q(`[data-signal=${lamp}]`), { attr: { fill: `var(--${lamp})` } }, RUN + 0.1);
         tl.fromTo(q(`[data-glow=${lamp}]`), { opacity: 0 }, { opacity: 0.35, duration: 0.25, yoyo: true, repeat: lamp === "stop" ? 4 : 0 }, RUN + 0.1);
@@ -561,7 +581,7 @@ export default function Home1() {
                 <span className="text-cand-ink">request {shown[2].toFixed(2)}</span>
               </span>
             ) : ran ? (
-              "Each lamp is one case, filled to its score as the train passes. Point at a column to read it. The signal's middle lamp, not sure yet, stays dark under the naive rule these examples use."
+              "Each lamp is one case, filled to its mean score over the runs as the train passes. Point at a column to read it."
             ) : (
               "Nothing ran: both branches hold the same version of the app."
             )}
