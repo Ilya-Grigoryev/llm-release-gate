@@ -14,8 +14,18 @@
 
 Never prints or stores scores, checks, verdicts or the gate's exit codes.
 
-  uv run python study/dispatch.py [--dry-run] [--slot YYYY-MM-DDTHH:MM] [--fetch-only]
-  cp study/systemd/* ~/.config/systemd/user/ && systemctl --user enable --now study-dispatch.timer
+A GitHub error is tried again; a crash ends the call, and systemd restarts it, which resumes the slot. A slot started
+over 3 hours late dispatches nothing: its sessions go to the end of their window.
+
+  uv run python study/dispatch.py [--dry-run] [--slot YYYY-MM-DDTHH:MM] [--fetch-only] [--home DIR]
+
+The timer runs a clone of this repository at a fixed commit, with the data in the synced folder (--home):
+  git clone -q https://github.com/Ilya-Grigoryev/llm-release-gate ~/study-dispatch
+  git -C ~/study-dispatch checkout -q --detach COMMIT
+  cp study/systemd/* ~/.config/systemd/user/ && systemctl --user daemon-reload
+  systemctl --user enable --now study-dispatch.timer
+To update it, wait until `systemctl --user is-active study-dispatch.service` says inactive, then:
+  git -C ~/study-dispatch fetch -q origin && git -C ~/study-dispatch checkout -q --detach COMMIT
 """
 
 import argparse
@@ -325,9 +335,15 @@ def cuts(
     return acts, dict(weeks), dict(periods), total
 
 
-def may_start(e: dict, running: int, chain: bool) -> bool:
-    """At most 3 study runs at once; a chain runs 6 versions, about 24 calls at once, so it runs alone."""
-    return running < AT_ONCE and not chain and not (e["setting"] == "chain" and running)
+def may_start(e: dict, running: int, chain: bool, busy: set) -> bool:
+    """At most 3 study runs at once; a chain runs 6 versions, about 24 calls at once, so it runs alone; no session
+    starts while a drift job of its repository runs (BUSY)."""
+    return (
+        running < AT_ONCE
+        and not chain
+        and not (e["setting"] == "chain" and running)
+        and e["repo"] not in busy
+    )
 
 
 def free_slot(e: dict, live: list, after: datetime, days: list):
@@ -452,13 +468,25 @@ def money(plan: list, states: dict, st: dict, today: date, other: dict) -> dict:
 # --- GitHub and files ---
 
 
-def gh(*args: str) -> str:
-    p = subprocess.run(
-        ["gh", *args], capture_output=True, text=True, timeout=900, check=False
-    )
-    if p.returncode:
-        raise RuntimeError(f"gh {' '.join(args[:3])}: {p.stderr.strip()[-300:]}")
-    return p.stdout
+FINAL = re.compile(r"HTTP 40[0-4]|HTTP 422|not found|could not find", re.IGNORECASE)
+
+
+def gh(*args: str, waits=(10, 30, 90)) -> str:
+    """Run gh; a network error, a timeout or a 5xx is tried again after each of WAITS seconds, then raised."""
+    for wait in (*waits, None):
+        try:
+            p = subprocess.run(
+                ["gh", *args], capture_output=True, text=True, timeout=300, check=False
+            )
+            if not p.returncode:
+                return p.stdout
+            err = p.stderr.strip()[-300:]
+        except subprocess.TimeoutExpired:
+            p, err = None, "no answer within 300 s"
+        if wait is None or (p and FINAL.search(err)):
+            raise RuntimeError(f"gh {' '.join(args[:3])}: {err}")
+        time.sleep(wait)
+    raise AssertionError  # unreachable
 
 
 def list_runs(workflow: str) -> list:
@@ -572,8 +600,13 @@ def billing(r: dict) -> str | None:
 
 
 class Slot:
-    def __init__(self, slot: datetime, dry: bool):
-        self.slot, self.dry, self.rows = slot, dry, schedule.read(HERE / "schedule.csv")
+    def __init__(self, slot: datetime, dry: bool, chosen: bool = False):
+        self.slot, self.dry, self.chosen = (
+            slot,
+            dry,
+            chosen,
+        )  # CHOSEN: --slot, no lateness limit
+        self.rows = schedule.read(HERE / "schedule.csv")
         fresh = {
             "ops": {},
             "runs": {},
@@ -610,10 +643,15 @@ class Slot:
     def fetch(self, remote: bool = True) -> None:
         """Copy new runs (REMOTE) and price every copy not yet priced."""
         for workflow, dest, to in (
-            ("drift.yml", lambda r: DRIFT / r["repo"] / str(r["databaseId"]), "drift"),
-            ("study.yml", where, "study"),
+            ("drift.yml", lambda r: DRIFT / r["repo"] / str(r["databaseId"]), DRIFT),
+            ("study.yml", where, ROOT),
         ):
-            for r in list_runs(workflow) if remote else []:
+            try:
+                runs = list_runs(workflow) if remote else []
+            except RuntimeError as e:
+                runs = []
+                self.log(f"runs of {workflow} not listed, tried again next time: {e}")
+            for r in runs:
                 if r["status"] == "completed":
                     try:
                         if copy_run(r, dest(r)):
@@ -629,8 +667,8 @@ class Slot:
                         "-a",
                         "--exclude",
                         ".lock",
-                        f"{HERE.parent / 'data/runs' / to}/",
-                        f"{NOTES / to}/",
+                        f"{to}/",
+                        f"{NOTES / to.name}/",
                     ],
                     check=False,
                 )
@@ -750,7 +788,12 @@ class Slot:
                 self.stop(
                     f"provider credit or configuration error in {e['session']}: {o['fatal']}"
                 )
-            if failed and not records and (msg := billing(r)):
+            try:
+                msg = failed and not records and billing(r)
+            except RuntimeError as err:
+                msg = None
+                self.log(f"{e['session']}: annotations not read: {err}")
+            if msg:
                 self.stop(f"GitHub could not run {e['session']}: {msg}")
             if self.st["fails"] >= 3:
                 self.stop(f"3 failed sessions in a row, the last {e['session']}")
@@ -870,6 +913,8 @@ class Slot:
         return sorted({x for x in refs if x not in self.tags[e["repo"]]})
 
     def dispatch(self, e: dict) -> int | None:
+        """Start E's run and return its id. A failed start is tried again only when no run of E has appeared, so a
+        lost answer does not start the session twice."""
         old, new = (
             (e["chain"].split(",")[0],) * 2 if e["chain"] else (e["old"], e["new"])
         )
@@ -891,36 +936,55 @@ class Slot:
         ):
             args += ["-f", f"{k}={v}"] if v else []
         since = datetime.now(UTC) - timedelta(seconds=30)
-        try:
-            out = gh(*args)
-        except RuntimeError as err:
-            self.log(f"{e['session']} not dispatched: {err}")
-            return None
-        if m := re.search(r"/actions/runs/(\d+)", out):
-            return int(m.group(1))
-        for _ in range(18):
-            time.sleep(10)
-            fields = "databaseId,displayTitle,createdAt"
-            for r in json.loads(
-                gh(
-                    "run",
-                    "list",
-                    "-R",
-                    f"{OWNER}/{e['repo']}",
-                    "--workflow",
-                    "study.yml",
-                    "--limit",
-                    "20",
-                    "--json",
-                    fields,
+        for wait in (30, 90, 270, None):
+            try:
+                out = gh(*args, waits=())
+            except RuntimeError as err:
+                if wait is None or FINAL.search(str(err)):
+                    self.log(f"{e['session']} not dispatched: {err}")
+                    return None
+                self.log(
+                    f"{e['session']} dispatch failed, trying again in {wait} s unless its run appears: {err}"
                 )
-            ):
+                time.sleep(wait)
+                if rid := self.find(e, since, 1):
+                    return rid
+                continue
+            if m := re.search(r"/actions/runs/(\d+)", out):
+                return int(m.group(1))
+            if rid := self.find(e, since, 18):
+                return rid
+            self.log(f"{e['session']} dispatched, but no run appeared within 3 minutes")
+            return None
+        return None
+
+    def find(self, e: dict, since: datetime, tries: int) -> int | None:
+        """E's run started after SINCE, looked for TRIES times 10 s apart."""
+        for _ in range(tries):
+            time.sleep(10)
+            try:
+                runs = json.loads(
+                    gh(
+                        "run",
+                        "list",
+                        "-R",
+                        f"{OWNER}/{e['repo']}",
+                        "--workflow",
+                        "study.yml",
+                        "--limit",
+                        "20",
+                        "--json",
+                        "databaseId,displayTitle,createdAt",
+                    )
+                )
+            except RuntimeError:
+                continue
+            for r in runs:
                 if (
                     r["displayTitle"] == f"study {e['session']}"
                     and datetime.fromisoformat(r["createdAt"]) >= since
                 ):
                     return r["databaseId"]
-        self.log(f"{e['session']} dispatched, but no run appeared within 3 minutes")
         return None
 
     def run(self, fetch_only: bool) -> None:
@@ -967,22 +1031,42 @@ class Slot:
         self.status(plan, m)
         self.save()
         self.log(f"{len(due)} sessions due, {len(running)} study runs running")
+        if (
+            due
+            and not self.dry
+            and not self.chosen
+            and datetime.now(UTC) - self.slot > LATE
+        ):
+            self.log(
+                f"over {LATE.seconds // 3600} h after the slot: its sessions wait for the end of their window"
+            )
+            return
         if self.dry:
             self.show(plan, due, m, running)
             return
         self.loop(plan, due)
 
     def loop(self, plan: list, due: list) -> None:
-        active = {}
+        """Dispatch DUE back to back and wait for each run; a GitHub error waits for the next poll."""
+        active, pending = {}, False
         while due or active:
             if STOP.is_file():
                 due = []
-            n = sum(r["status"] != "completed" for r in list_runs("study.yml"))
-            chain = any(e["setting"] == "chain" for e, _ in active.values())
-            while due and may_start(due[0], n, chain):
-                e = due.pop(0)
-                if self.missing(e):
+            try:
+                n = sum(r["status"] != "completed" for r in list_runs("study.yml"))
+                busy = {
+                    r["repo"]
+                    for r in list_runs("drift.yml")
+                    if r["status"] != "completed"
+                }
+                if due and self.missing(due[0]):
                     self.refresh_tags()
+            except RuntimeError as err:
+                self.log(f"GitHub not reachable, trying again in {POLL_S} s: {err}")
+                n, busy = AT_ONCE, set(REPOS)
+            chain = any(e["setting"] == "chain" for e, _ in active.values())
+            while due and may_start(due[0], n, chain, busy):
+                e = due.pop(0)
                 if missing := self.missing(e):
                     self.queue(e, plan, f"tags not on origin: {', '.join(missing)}")
                     continue
@@ -999,33 +1083,45 @@ class Slot:
                 active[rid] = (e, datetime.now(UTC))
                 n, chain = n + 1, e["setting"] == "chain"
             self.save()
-            if not due and not active:
+            if not due and not active and not pending:
                 break
-            time.sleep(POLL_S)  # also while other study runs hold the places
-            done = []
-            for rid, (e, t0) in active.items():
-                v = json.loads(
-                    gh(
-                        "run",
-                        "view",
-                        str(rid),
-                        "-R",
-                        f"{OWNER}/{e['repo']}",
-                        "--json",
-                        "status",
+            time.sleep(
+                POLL_S
+            )  # also while other study runs or a drift job hold the places
+            for rid, (e, t0) in list(active.items()):
+                try:
+                    v = json.loads(
+                        gh(
+                            "run",
+                            "view",
+                            str(rid),
+                            "-R",
+                            f"{OWNER}/{e['repo']}",
+                            "--json",
+                            "status",
+                        )
                     )
-                )
+                except RuntimeError as err:
+                    self.log(
+                        f"{e['session']} run {rid} not read, trying again in {POLL_S} s: {err}"
+                    )
+                    continue
                 if v["status"] == "completed":
-                    done.append(rid)
+                    del active[rid]
+                    pending = True
                 elif datetime.now(UTC) - t0 > LONG and rid not in self.st["long"]:
                     self.st["long"].append(rid)
                     self.log(
                         f"{e['session']} run {rid} has run over {LONG.seconds // 60} min"
                     )
-            for rid in done:
-                del active[rid]
-            if done:
-                self.after(plan)
+            if pending:
+                try:
+                    self.after(plan)
+                    pending = False
+                except RuntimeError as err:
+                    self.log(
+                        f"finished runs not checked, trying again in {POLL_S} s: {err}"
+                    )
                 due = [
                     e
                     for e in due
@@ -1152,7 +1248,14 @@ def main() -> None:
         action="store_true",
         help="copy and check finished runs, dispatch nothing",
     )
+    p.add_argument(
+        "--home",
+        type=Path,
+        help="the Bachelorarbeit folder with the data (default: this script's)",
+    )
     a = p.parse_args()
+    if a.home:
+        use_home(a.home.resolve())
     now = datetime.now(UTC)
     slot = (
         datetime.fromisoformat(a.slot).replace(tzinfo=UTC) if a.slot else slot_of(now)
@@ -1167,13 +1270,22 @@ def main() -> None:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                sys.exit("another dispatcher is running")
-        while True:
-            Slot(slot, a.dry_run).run(a.fetch_only)
-            nxt = slot_of(datetime.now(UTC))
-            if a.dry_run or a.fetch_only or a.slot or nxt <= slot:
-                break
-            slot = nxt  # the slot outlasted the next one's start
+                print("another dispatcher is running")
+                return
+        try:
+            while True:
+                Slot(slot, a.dry_run, bool(a.slot)).run(a.fetch_only)
+                nxt = slot_of(datetime.now(UTC))
+                if a.dry_run or a.fetch_only or a.slot or nxt <= slot:
+                    break
+                slot = nxt  # the slot outlasted the next one's start
+        except Exception as err:  # systemd restarts the service, which resumes the slot
+            if not a.dry_run:
+                with LOG.open("a") as f:
+                    f.write(
+                        f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ} slot {slot:%Y-%m-%dT%H:%M} crashed: {err!r}\n"
+                    )
+            raise
 
 
 if __name__ == "__main__":

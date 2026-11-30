@@ -1,3 +1,5 @@
+import json
+import subprocess
 from datetime import UTC, date, datetime, timedelta
 
 import dispatch as d
@@ -264,10 +266,15 @@ def test_money_estimates_and_f():
 
 
 def test_may_start():
-    pair, chain = {"setting": "solo"}, {"setting": "chain"}
-    assert d.may_start(pair, 2, False) and not d.may_start(pair, 3, False)
-    assert not d.may_start(chain, 1, False) and d.may_start(chain, 0, False)
-    assert not d.may_start(pair, 1, True)
+    pair, chain = {"setting": "solo", "repo": "wb"}, {"setting": "chain", "repo": "wb"}
+    assert d.may_start(pair, 2, False, set()) and not d.may_start(pair, 3, False, set())
+    assert not d.may_start(chain, 1, False, set()) and d.may_start(
+        chain, 0, False, set()
+    )
+    assert not d.may_start(pair, 1, True, set())
+    assert not d.may_start(pair, 0, False, {"wb"}) and d.may_start(
+        pair, 0, False, {"rc"}
+    )
 
 
 def test_period():
@@ -287,3 +294,74 @@ def test_period_over_cuts_and_holds_but_does_not_move():
     assert periods[p1] == 430 and "period from 2026-11-14" in acts[0][2]
     acts, _, periods, _ = d.cuts(rest, {W1: 100, W2: 100}, {}, 0, {p1: 180})
     assert acts == [] and periods[p1] == 430
+
+
+def done(rc, out="", err=""):
+    return subprocess.CompletedProcess([], rc, out, err)
+
+
+def test_gh_retries_transient_errors_only(monkeypatch):
+    answers = iter(
+        [subprocess.TimeoutExpired("gh", 1), done(1, err="HTTP 502"), done(0, "ok")]
+    )
+
+    def run(*a, **k):
+        x = next(answers)
+        if isinstance(x, Exception):
+            raise x
+        return x
+
+    monkeypatch.setattr(d.subprocess, "run", run)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    assert d.gh("api", "x") == "ok"
+    tries = []
+    monkeypatch.setattr(
+        d.subprocess,
+        "run",
+        lambda *a, **k: tries.append(1) or done(1, err="HTTP 404: Not Found"),
+    )
+    with pytest.raises(RuntimeError):
+        d.gh("api", "x")
+    assert len(tries) == 1
+
+
+@pytest.fixture
+def home(tmp_path):
+    d.use_home(tmp_path)
+    d.ROOT.mkdir(parents=True)
+    yield tmp_path
+    d.use_home(d.HERE.parent.parent)
+
+
+def test_dispatch_does_not_start_a_session_twice(home, monkeypatch):
+    calls = []
+
+    def gh(*args, waits=()):
+        calls.append(args[:2])
+        if args[:2] == ("workflow", "run"):
+            raise RuntimeError("gh workflow run study.yml: connection reset")
+        return json.dumps(
+            [
+                {
+                    "databaseId": 7,
+                    "displayTitle": "study B-S01-solo-1",
+                    "createdAt": "2099-01-01T00:00:00Z",
+                }
+            ]
+        )
+
+    monkeypatch.setattr(d, "gh", gh)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    s = d.Slot(datetime(2026, 12, 2, 7, tzinfo=UTC), dry=False)
+    e = {
+        "session": "B-S01-solo-1",
+        "repo": "workbench-support",
+        "old": "drift/base",
+        "new": "study/S01",
+    }
+    assert s.dispatch({**e, "rounds": 5, "chain": ""}) == 7
+    assert calls.count(("workflow", "run")) == 1
+    assert (
+        "dispatch failed"
+        in (home / "llm-release-gate/data/runs/study/dispatch.log").read_text()
+    )

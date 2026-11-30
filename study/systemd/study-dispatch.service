@@ -1,10 +1,16 @@
+# Runs from its own clone, so a branch switch in the synced working tree cannot change the code under the timer;
+# the data stays in the synced folder. Set up and update: see study/dispatch.py.
 [Unit]
 Description=Dispatch the study sessions of the current slot
 After=network-online.target
+StartLimitIntervalSec=6h
+StartLimitBurst=6
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/7.Semester/Bachelorarbeit/llm-release-gate
+WorkingDirectory=%h/study-dispatch
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/uv run --quiet python study/dispatch.py
+ExecStart=%h/.local/bin/uv run --quiet python study/dispatch.py --home %h/7.Semester/Bachelorarbeit
+Restart=on-failure
+RestartSec=5min
 TimeoutStartSec=12h
