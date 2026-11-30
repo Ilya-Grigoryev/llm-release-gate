@@ -13,8 +13,9 @@ from llm_release_gate import golden, pr, project
 FIXTURES = Path(__file__).parent / "fixtures"
 AGENT = FIXTURES / "command" / "agent.sh"
 CACHE = "base_max_age_hours: 168\n"  # the cache tests below reuse the base for a week, the default before D-033
+DELTA = "delta: 60\n"  # one case: a version that answers like the base passes at run 5, the default k
 GATE = (
-    CACHE + "pipelines:\n  demo: {config: demo.yaml, golden: golden}\n"
+    CACHE + DELTA + "pipelines:\n  demo: {config: demo.yaml, golden: golden}\n"
 )  # requests append pipelines
 
 
@@ -78,7 +79,7 @@ def test_a_worse_version_is_blocked_and_the_results_are_kept(repo):
 def test_settings_reach_the_runs_and_the_gate(repo):
     (repo / "prices.yaml").write_text("fake-model-2026-01-01: [1, 1]\n")
     gate_yaml = (
-        GATE + "k: 2\nprices: prices.yaml\nbudgets: {cost_per_run_usd: 0.000001}\n"
+        GATE + "k: 6\nprices: prices.yaml\nbudgets: {cost_per_run_usd: 0.000001}\n"
     )
     (repo / "gate.yaml").write_text(gate_yaml)  # the rules come from the target branch
     git(repo, "add", "-A")
@@ -86,7 +87,7 @@ def test_settings_reach_the_runs_and_the_gate(repo):
     version(repo, "answer-again", gate_yaml)  # the same answers from another version
     code, out = gate(repo)
     assert code == pr.BUDGET_FAIL
-    assert len((out / "base.jsonl").read_text().splitlines()) == 2
+    assert len((out / "base.jsonl").read_text().splitlines()) == 6
     assert json.loads((out / "verdict.json").read_text())["budget"] is not None
 
 
@@ -432,11 +433,11 @@ def test_a_request_that_adds_the_project_runs_the_candidate_alone(
 
 def test_the_rules_come_from_the_target_branch(repo):
     version(
-        repo, "bare", GATE + "delta: 100\n"
+        repo, "bare", GATE + "delta: 99\n"
     )  # worse, and a request that loosens its own gate
     code, out = gate(repo)
     assert code == pr.QUALITY_FAIL
-    assert json.loads((out / "verdict.json").read_text())["threshold_pp"] == 5
+    assert json.loads((out / "verdict.json").read_text())["threshold_pp"] == 60
     assert "changes the gate's rules for `demo`" in (out / "comment.md").read_text()
 
 
@@ -446,7 +447,9 @@ def test_the_rule_on_checks_follows_the_target_branch(repo):
     git(repo, "commit", "-q", "-m", "report only")
     version(repo, "bare", GATE)  # the request asks to block again: not before merge
     code, out = gate(repo)
-    assert code == pr.QUALITY_FAIL  # the naive rule still blocks the worse version
+    assert (
+        code == pr.INCONCLUSIVE
+    )  # the checks only report, and 5 runs leave the mean open
     assert json.loads((out / "verdict.json").read_text())["checks"]["mode"] == "report"
 
 
@@ -467,7 +470,7 @@ def test_without_a_gate_yaml_on_the_target_branch_the_requests_rules_hold(repo):
     (repo / "gate.yaml").unlink()
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "no gate yet")
-    version(repo, "bare", GATE + "delta: 100\n")
+    version(repo, "bare", GATE + "delta: 99\nchecks: report\nk: 8\n")
     code, out = gate(repo)
     assert (
         code == pr.PASS
@@ -629,7 +632,7 @@ def test_a_removed_pipeline_and_changed_rules_are_named_even_on_an_infra_error(r
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "two pipelines")
     version(
-        repo, "bare", GATE.replace("golden: golden", "golden: nope") + "delta: 100\n"
+        repo, "bare", GATE.replace("golden: golden", "golden: nope") + "delta: 99\n"
     )
     code, out = gate(repo)
     comment = (out / "comment.md").read_text()
@@ -746,12 +749,12 @@ def test_a_recent_base_comes_from_the_cache(repo):
     again = records(out / "base.jsonl")
     assert {r["run_id"] for r in again} == first and all(r["reused"] for r in again)
     assert (
-        "Base: 1 of 1 runs come from earlier jobs; the oldest ran less than an hour before"
+        "Base: 5 of 5 runs come from earlier jobs; the oldest ran less than an hour before"
         in (out / "comment.md").read_text()
     )
     verdict = json.loads((out / "verdict.json").read_text())
-    assert verdict["base_reused"]["runs"] == 1
-    assert "1 runs of" in (out / "base.log").read_text()
+    assert verdict["base_reused"]["runs"] == 5
+    assert "5 runs of" in (out / "base.log").read_text()
 
 
 def test_runs_name_the_ci_job_that_ran_them(repo, monkeypatch):
@@ -824,15 +827,15 @@ def test_a_model_without_a_date_comes_from_the_cache_too(repo):
 def test_more_runs_per_case_add_to_the_cached_ones(repo):
     version(repo, "bare")
     cached_gate(repo)
-    (repo / "gate.yaml").write_text(GATE + "k: 2\n")
+    (repo / "gate.yaml").write_text(GATE + "k: 6\n")
     git(repo, "add", "gate.yaml")
-    git(repo, "commit", "-q", "-m", "k 2")  # the version stays: gate.yaml is not code
-    version(repo, "bare", GATE + "k: 2\n")
+    git(repo, "commit", "-q", "-m", "k 6")  # the version stays: gate.yaml is not code
+    version(repo, "bare", GATE + "k: 6\n")
     _, out = cached_gate(repo)
     base = records(out / "base.jsonl")
     assert sorted((r["rep"], bool(r.get("reused"))) for r in base) == [
-        (0, True),
-        (1, False),
+        *((i, True) for i in range(5)),
+        (5, False),
     ]
 
 
@@ -871,7 +874,7 @@ def test_refresh_fills_the_cache_on_the_target_branch(repo, capsys):
         .startswith("base llm-release-gate-runs-demo-")
     )
     assert pr.main(["--refresh", "--cache", str(cache), "--out", str(out)]) == pr.PASS
-    assert "demo: 1 runs reused" in capsys.readouterr().out
+    assert "demo: 5 runs reused" in capsys.readouterr().out
     version(repo, "bare")
     _, dest = cached_gate(repo)
     assert all(r["reused"] for r in records(dest / "base.jsonl"))
@@ -964,13 +967,13 @@ def test_fewer_runs_per_case_take_only_the_first_cached_ones(repo):
     commit_rules(repo, GATE + "k: 3\n")
     version(repo, "bare", GATE + "k: 3\n")
     cached_gate(repo)
-    commit_rules(repo, GATE)
-    version(repo, "bare", GATE)
+    commit_rules(repo, GATE + "k: 2\n")
+    version(repo, "bare", GATE + "k: 2\n")
     _, out = cached_gate(repo)
-    assert [r["rep"] for r in records(out / "base.jsonl")] == [0]
+    assert sorted(r["rep"] for r in records(out / "base.jsonl")) == [0, 1]
     assert json.loads((out / "verdict.json").read_text())["runs_per_case"] == {
-        "base": 1,
-        "candidate": 1,
+        "base": 2,
+        "candidate": 2,
     }
 
 
@@ -1009,18 +1012,18 @@ def test_the_comment_counts_only_paid_runs_and_says_how_old_the_reused_are(repo)
     _, out = cached_gate(repo)
     full = json.loads((out / "verdict.json").read_text())["cost_usd"]["base"]
     age(repo.parent / "cache", 2)
-    commit_rules(repo, GATE + "prices: prices.yaml\nk: 2\n")
-    version(repo, "bare", GATE + "prices: prices.yaml\nk: 2\n")
+    commit_rules(repo, GATE + "prices: prices.yaml\nk: 10\n")
+    version(repo, "bare", GATE + "prices: prices.yaml\nk: 10\n")
     _, out = cached_gate(repo)
     verdict = json.loads((out / "verdict.json").read_text())
     assert (
         0 < verdict["cost_usd"]["base"] == pytest.approx(full)
-    )  # one of two runs paid again
-    assert verdict["base_reused"]["runs"] == 1 and verdict["base_reused"][
+    )  # five of ten runs paid again
+    assert verdict["base_reused"]["runs"] == 5 and verdict["base_reused"][
         "days_before_candidate"
     ] == pytest.approx(2, abs=0.01)
     assert (
-        "Base: 1 of 2 runs come from earlier jobs; the oldest ran 2.0 days before"
+        "Base: 5 of 10 runs come from earlier jobs; the oldest ran 2.0 days before"
         in (out / "comment.md").read_text()
     )
 
@@ -1092,9 +1095,11 @@ def test_a_broken_cache_never_fails_the_check(repo):
         / "demo"
         / f"{verdict['base_config']}-{verdict['set_hash']}.jsonl"
     )
-    [r] = records(path)
     path.write_text(
-        json.dumps({**r, "run_id": ["unhashable"], "requested_model": 5}) + "\n"
+        "".join(
+            json.dumps({**r, "run_id": ["unhashable"], "requested_model": 5}) + "\n"
+            for r in records(path)
+        )
     )
     code, out = cached_gate(repo)
     assert code == pr.QUALITY_FAIL
@@ -1168,23 +1173,22 @@ def test_the_pipelines_get_no_token():
     assert done.stdout.strip() == "False"
 
 
-def test_the_rule_on_the_mean_follows_the_target_branch(repo):
-    (repo / "gate.yaml").write_text(GATE + "mean: betting\n")
+def test_a_target_branch_on_the_removed_naive_rule_hears_what_to_set(repo):
+    (repo / "gate.yaml").write_text(GATE + "mean: naive\n")
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "betting")
-    version(
-        repo, "bare", GATE
-    )  # the request asks for the naive rule again: not before merge
+    git(repo, "commit", "-q", "-m", "naive")
+    version(repo, "bare")  # the request drops it
     code, out = gate(repo)
-    verdict = json.loads((out / "verdict.json").read_text())
-    assert verdict["mean"]["name"] == "betting" and verdict["mean"]["runs"] == 1
-    assert code == pr.INCONCLUSIVE  # k 1: betting cannot decide
+    assert code == pr.QUALITY_FAIL and verdict_of(out)["mean"]["name"] == "betting"
+    assert "the gate dropped the naive rule" in (out / "comment.md").read_text()
 
 
 def test_a_warning_before_the_runs_when_no_check_could_block():
-    p = project.Pipeline("demo", "demo.yaml", "golden")
+    assert pr.too_few_runs(project.Pipeline("demo", "demo.yaml", "golden")) is None
+    p = project.Pipeline("demo", "demo.yaml", "golden", k=2)
     assert pr.too_few_runs(p) == (
-        "⚠️ With alpha 0.05 and k: 1 the rule on checks cannot block: it needs k: 4."
+        "⚠️ With alpha 0.05 and k: 2 the rule on checks cannot block: it needs k: 4, "
+        "or alpha 0.3334 at k: 2."
     )
     assert pr.too_few_runs(replace(p, k=4)) is None
     assert pr.too_few_runs(replace(p, k=4, alpha=0.025)).endswith(
@@ -1204,10 +1208,10 @@ def test_alpha_comes_from_the_target_branch_and_reaches_the_gate(repo, capsys):
     git(repo, "commit", "-q", "-m", "strict")
     version(repo, "answer-again", GATE + "alpha: 0.2\nk: 2\n")  # loosens its own gate
     code, out = gate(repo)
-    assert code == pr.PASS
+    assert code == pr.INCONCLUSIVE  # 2 runs leave the mean open
     assert json.loads((out / "verdict.json").read_text())["alpha"] == {
         "gate": 0.02,
-        "mean": None,
+        "mean": 0.01,
         "checks": 0.01,
     }
     assert "changes the gate's rules for `demo`" in (out / "comment.md").read_text()
@@ -1486,7 +1490,7 @@ def test_a_job_whose_runs_a_rerun_cannot_find_says_it_starts_over(
 
 def test_rounds_run_an_unchanged_version_a_fixed_number_of_times(repo):
     (repo / "README.md").write_text("docs only\n")
-    code, out = gate(repo, "--rounds", "3")
+    code, out = gate(repo, "--rounds", "6")
     assert code == pr.PASS
     verdict = json.loads((out / "verdict.json").read_text())
     assert (
@@ -1494,7 +1498,7 @@ def test_rounds_run_an_unchanged_version_a_fixed_number_of_times(repo):
         and verdict["base_config"] == verdict["candidate_config"]
     )
     for arm in ("base", "candidate"):
-        assert sorted(r["rep"] for r in records(out / f"{arm}.jsonl")) == [0, 1, 2]
+        assert sorted(r["rep"] for r in records(out / f"{arm}.jsonl")) == [*range(6)]
 
 
 def test_rounds_replace_the_money_limit(repo):
@@ -1530,8 +1534,8 @@ def test_adaptive_runs_turn_only_their_final_pass(repo):
 
 def test_rounds_compare_on_a_changed_set_too(repo):
     edit_case(repo)
-    code, out = gate(repo, "--rounds", "2")
+    code, out = gate(repo, "--rounds", "6")
     assert code == pr.SET_CHANGED and verdict_of(out)["runs_per_case"] == {
-        "base": 2,
-        "candidate": 2,
+        "base": 6,
+        "candidate": 6,
     }

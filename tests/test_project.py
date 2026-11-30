@@ -37,9 +37,10 @@ def test_defaults(tmp_path):
     [p] = load(
         tmp_path, "pipelines: {a: {config: c.yaml, golden: g}}\n"
     ).pipelines.values()
-    assert (p.k, p.delta, p.prices, p.budgets, p.base_max_age_hours) == (
-        1,
+    assert (p.k, p.delta, p.mean, p.prices, p.budgets, p.base_max_age_hours) == (
+        5,  # D-036
         5.0,
+        "betting",
         None,
         {},
         0,  # D-033: no cache of the base unless asked for
@@ -59,8 +60,16 @@ def test_defaults(tmp_path):
         ("pipelines: {1: {config: c, golden: g}}\n", "1 is not of type 'string'"),
         ("pipelines: {.a: {config: c, golden: g}}\n", "'.a' does not match"),
         (
-            "pipelines: {a: {config: c, golden: g}}\nk: 0\n",
-            "k: 0 is less than the minimum of 1",
+            "pipelines: {a: {config: c, golden: g}}\nk: 1\n",
+            "k: 1 is less than the minimum of 2",
+        ),
+        (
+            "pipelines: {a: {config: c, golden: g}}\ndelta: 0\n",
+            "delta: 0 is less than or equal to the minimum of 0",
+        ),
+        (
+            "pipelines: {a: {config: c, golden: g, delta: 100}}\n",
+            "delta: 100 is greater than or equal to the maximum of 100",
         ),
         (
             "pipelines: {a: {config: c, golden: g}}\nk: 2.0\n",
@@ -89,10 +98,6 @@ def test_defaults(tmp_path):
             "budgets.cost_per_run_usd needs prices",
         ),
         ("pipelines: [\n", "gate.yaml"),
-        (
-            "pipelines: {a: {config: c, golden: g}}\nmax_spend_usd: 5\nprices: p.yaml\n",
-            "pipelines.a: max_spend_usd needs mean: betting",
-        ),
         (
             "pipelines: {a: {config: c, golden: g, mean: betting, max_spend_usd: 5}}\n",
             "pipelines.a: max_spend_usd needs prices",
@@ -130,7 +135,7 @@ def test_a_bad_value_is_the_only_error(tmp_path):
 
 def test_rules_for_a_pipeline_and_for_one_the_project_lacks(tmp_path):
     rules = load(tmp_path, "k: 3\npipelines: {a: {config: c, golden: g, delta: 2}}\n")
-    request = project.Pipeline("a", "c2.yaml", "g2", delta=50, k=1)
+    request = project.Pipeline("a", "c2.yaml", "g2", delta=50, k=2)
     a = rules.rules(request)
     assert (a.config, a.golden, a.delta, a.k) == ("c2.yaml", "g2", 2, 3)
     new = rules.rules(project.Pipeline("b", "b.yaml", "gb", delta=50))
@@ -149,14 +154,22 @@ def test_the_rule_on_checks_blocks_unless_set_to_report(tmp_path):
         load(tmp_path, "pipelines: {a: {config: c, golden: g}}\nchecks: maybe\n")
 
 
-def test_the_rule_on_the_mean_is_naive_unless_set_to_betting(tmp_path):
-    p = load(
-        tmp_path,
-        "mean: betting\npipelines:\n  a: {config: c, golden: g}\n  b: {config: c, golden: g, mean: naive}\n",
-    )
-    assert (p.pipelines["a"].mean, p.pipelines["b"].mean) == ("betting", "naive")
+def test_the_rule_on_the_mean_is_betting_and_naive_is_refused_by_name(tmp_path):
     [d] = load(tmp_path, "pipelines: {a: {config: c, golden: g}}\n").pipelines.values()
-    assert d.mean == "naive"
+    [b] = load(
+        tmp_path, "mean: betting\npipelines: {a: {config: c, golden: g}}\n"
+    ).pipelines.values()
+    assert d.mean == b.mean == "betting"
+    for text, where in (
+        ("mean: naive\npipelines: {a: {config: c, golden: g}}\n", ""),
+        ("pipelines: {a: {config: c, golden: g, mean: naive}}\n", "pipelines.a."),
+    ):
+        with pytest.raises(ValueError) as e:
+            load(tmp_path, text)
+        assert str(e.value).endswith(
+            f"gate.yaml: {where}mean: naive: the gate dropped the naive rule. The rule on the mean is betting "
+            "over k runs (default 5): set mean: betting or delete the line"
+        )
     with pytest.raises(ValueError, match="mean"):
         load(tmp_path, "mean: welch\npipelines: {a: {config: c, golden: g}}\n")
 

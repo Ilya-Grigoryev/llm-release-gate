@@ -1,5 +1,4 @@
-"""The gate: a rule on the mean (naive: first run per version, a fixed threshold; or betting over all runs) and the rule
-on checks (all runs)."""
+"""The gate: the betting rule on the mean and the rule on checks, both over all runs."""
 
 import argparse
 import json
@@ -9,11 +8,10 @@ import sys
 import traceback
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
-from fractions import Fraction
 from pathlib import Path
 
 from llm_release_gate import budget, criterion, levels, mean
-from llm_release_gate.compare import Arm, Mismatch, load_arm, pair
+from llm_release_gate.compare import Arm, Mismatch, by_case, load_arm, pair
 from llm_release_gate.golden import load_cases, validate
 from llm_release_gate.hashing import canonical_hash
 from llm_release_gate.metrics import VERSION, score
@@ -39,7 +37,7 @@ class Verdict:
     base_mean: float
     candidate_mean: float
     diff_pp: float  # candidate minus base, percentage points of the mean score
-    limit_pp: float  # the drop that blocks, after a relative threshold is applied
+    limit_pp: float  # δ: the loss in points that matters
     rule: str
     cases: int
     worse: list[tuple[str, float, float]]  # (case, base, candidate), largest drop first
@@ -60,60 +58,6 @@ class Levelled:
     def warnings(self) -> list[criterion.Unit]:
         """Checks that only report and got significantly worse: minor, and normal under `checks: report` (D-028 B)."""
         return list(self.reported.broken) if self.reported else []
-
-
-def exact(value: float) -> Fraction:
-    """Scores are shares of fields, so 0.95 means 19/20, not the float next to it."""
-    return Fraction(value).limit_denominator(10**6)
-
-
-def naive(
-    base: dict[str, float],
-    candidate: dict[str, float],
-    threshold_pp: float,
-    relative: bool = False,
-) -> Verdict:
-    """Compare the mean of one score per case and version.
-
-    Absolute: block if the candidate's mean is lower by more than `threshold_pp` points.
-    Relative: the limit is `threshold_pp` percent of the base mean. A drop exactly at the
-    limit passes; the means are compared as exact fractions.
-    """
-    if base.keys() != candidate.keys() or not base:
-        raise ValueError("the arms must score the same, non-empty set of cases")
-    if not math.isfinite(threshold_pp) or threshold_pp < 0:
-        raise ValueError(f"threshold must be a finite number >= 0, got {threshold_pp}")
-    out_of_range = sorted(
-        {
-            k
-            for k, v in (*base.items(), *candidate.items())
-            if isinstance(v, bool) or not 0 <= v <= 1
-        }
-    )
-    if out_of_range:
-        raise ValueError(f"scores outside [0, 1]: {', '.join(out_of_range)}")
-    b = sum(map(exact, base.values())) / len(base)
-    c = sum(map(exact, candidate.values())) / len(candidate)
-    diff = 100 * (c - b)
-    limit = exact(threshold_pp) * (b if relative else 1)
-    code = QUALITY_FAIL if diff < -limit else PASS
-    worse = sorted(
-        ((k, base[k], candidate[k]) for k in base if candidate[k] < base[k]),
-        key=lambda t: t[2] - t[1],
-    )
-    unit = "% of the base mean" if relative else "points"
-    rule = f"naive rule: block if the mean drops by more than {threshold_pp:g} {unit}"
-    return Verdict(
-        VERDICTS[code],
-        code,
-        float(b),
-        float(c),
-        float(diff),
-        float(limit),
-        rule,
-        len(base),
-        worse,
-    )
 
 
 def rescored(arm: Arm, golden: Path) -> Arm:
@@ -146,21 +90,16 @@ def rescored(arm: Arm, golden: Path) -> Arm:
     return replace(arm, scorer_version=f"metrics/{VERSION}", records=records)
 
 
-def first_run(records: list[dict]) -> float:
-    """The naive gate looks at one run: the lowest repetition of the case."""
-    r = records[0]
-    if r.get("score") is None and r.get("score_error"):
-        raise Mismatch(
-            f"{r['case']}#{r['rep']}: no score ({r['score_error']}); pass --golden to rescore"
-        )
-    if r.get("score") is None:
-        raise Mismatch(f"{r['case']}: no labelled field to score")
-    return r["score"]
-
-
 def all_runs(records: list[dict]) -> list[float]:
     """The scores of every run of a case, lowest repetition first."""
-    return [first_run([r]) for r in records]
+    for r in records:
+        if r.get("score") is None and r.get("score_error"):
+            raise Mismatch(
+                f"{r['case']}#{r['rep']}: no score ({r['score_error']}); pass --golden to rescore"
+            )
+        if r.get("score") is None:
+            raise Mismatch(f"{r['case']}: no labelled field to score")
+    return [r["score"] for r in records]
 
 
 def betting(
@@ -415,17 +354,13 @@ def adaptive_lines(a: dict) -> list[str]:
     return out
 
 
-def alpha_line(alpha: float, betting: bool, checks_block: bool) -> str:
+def alpha_line(alpha: float, checks_block: bool) -> str:
     """How the gate spends its alpha, for the comment; each rule keeps its share under its own assumptions (docs: How
     often the gate may be wrong)."""
     on_mean, on_checks = split(alpha, checks_block)
-    if betting and checks_block:
-        return f"False blocks: α {alpha:g} for the gate, {on_mean:g} to the rule on the mean and {on_checks:g} to the rule on checks."
-    if betting:
-        return f"False blocks: α {alpha:g} for the gate, all of it to the rule on the mean, since no check can block."
     if checks_block:
-        return f"False blocks: α {on_checks:g} to the rule on checks; the naive rule on the mean has no α."
-    return "False blocks: no check can block, and the naive rule on the mean has no α."
+        return f"False blocks: α {alpha:g} for the gate, {on_mean:g} to the rule on the mean and {on_checks:g} to the rule on checks."
+    return f"False blocks: α {alpha:g} for the gate, all of it to the rule on the mean, since no check can block."
 
 
 def leveled(
@@ -727,15 +662,11 @@ def markdown(
             if critical
             else []
         ),
-        (
-            f"Mean score {v.base_mean:.3f} → {v.candidate_mean:.3f} ({v.diff_pp:+.2f} points"
-            + (f", blocks below {-v.limit_pp:+.2f}" if mv is None else "")
-            + f"); {v.rule}."
-        ),
+        f"Mean score {v.base_mean:.3f} → {v.candidate_mean:.3f} ({v.diff_pp:+.2f} points); {v.rule}.",
         *(mean_lines(mv, run_cost, adaptive is None) if mv else []),
         *(adaptive_lines(adaptive) if adaptive else []),
         (
-            f"{v.cases} cases, {'first run' if mv is None else f'{v.runs} run{"s" if v.runs != 1 else ""}'} of each version · config "
+            f"{v.cases} cases, {v.runs} run{'s' if v.runs != 1 else ''} of each version · config "
             f"{base.config_hash[:8]} → {candidate.config_hash[:8]} · set {base.set_hash[:8]}"
         ),
         *([bound] if bound else []),
@@ -825,17 +756,16 @@ def alone(
 ) -> tuple[str, dict]:
     """No base version yet: the candidate's mean score, cost and budget as a comment and a report, for a neutral
     verdict; a budget is reported, not enforced."""
-    runs: dict[str, list[dict]] = {}
-    for (case, _), r in sorted(candidate.records.items()):
-        runs.setdefault(case, []).append(r)
-    mean = float(sum(exact(first_run(rs)) for rs in runs.values()) / len(runs))
+    runs = {case: all_runs(rs) for case, rs in by_case(candidate).items()}
+    each = max(map(len, runs.values()))
+    mean = sum(sum(s) / len(s) for s in runs.values()) / len(runs)
     spent = cost(candidate, prices) if prices else None
     lines = [
         "**Release gate: 🆕 no base version**",
         "",
         "The target branch has no version of this pipeline yet, so there is nothing to compare with.",
         (
-            f"The candidate scores {mean:.3f} on {len(runs)} cases (first run of each) · config "
+            f"The candidate scores {mean:.3f} on {len(runs)} cases ({each} run{'s' if each != 1 else ''} of each) · config "
             f"{candidate.config_hash[:8]} · set {candidate.set_hash[:8]}"
         ),
     ]
@@ -868,7 +798,7 @@ def alone(
         "prices_hash": canonical_hash(prices) if prices else None,
         "budget": asdict(spend) if spend else None,
         "models_without_date": sorted(candidate.aliases),
-        "runs_per_case": {"base": 0, "candidate": max(map(len, runs.values()))},
+        "runs_per_case": {"base": 0, "candidate": each},
     }
     return "\n".join(lines) + "\n", report
 
@@ -900,29 +830,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--candidate", type=Path, required=True, help="runs of the new version (JSONL)"
     )
     p.add_argument(
-        "--threshold",
+        "--delta",
         type=float,
         default=5.0,
-        help="drop in points that blocks (default 5)",
+        help="the loss in points of the mean score that matters (default 5): pass if shown smaller, block if shown "
+        "larger",
     )
     p.add_argument(
         "--alpha",
         type=float,
         default=0.05,
-        help="how often the gate may block a candidate that is no worse (default 0.05): half to the betting rule "
-        "on the mean, half to the rule on checks; the naive rule takes no share",
-    )
-    p.add_argument(
-        "--relative",
-        action="store_true",
-        help="read --threshold as percent of the base mean",
+        help="how often the gate may block a candidate that is no worse (default 0.05): half to the rule on the "
+        "mean, half to the rule on checks",
     )
     p.add_argument(
         "--mean",
-        choices=("naive", "betting", *mean.METHODS),
-        default="naive",
-        help="rule on the mean: naive (first run, block below --threshold) or betting over all runs (pass, block or "
-        "inconclusive at δ = --threshold points); other names pick a betting variant (default naive)",
+        choices=("betting", *mean.METHODS),
+        default="betting",
+        help="the rule on the mean over all runs: pass, block or inconclusive at --delta; other names pick a betting "
+        "variant (default betting)",
     )
     p.add_argument(
         "--levels",
@@ -964,7 +890,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument(
         "--max-spend",
         type=float,
-        help="adaptive runs (needs a betting --mean and --prices): read the rounds both versions finished, the checks "
+        help="adaptive runs (needs --prices): read the rounds both versions finished, the checks "
         "and budgets on rounds 1 to K_c only, and say in the JSON how many rounds fit in this many USD next",
     )
     p.add_argument(
@@ -978,6 +904,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if not 0 < args.alpha < 0.5:
             raise ValueError(f"alpha must lie in (0, 0.5), got {args.alpha:g}")
+        if not 0 < args.delta < 100:
+            raise ValueError(f"delta must lie in (0, 100) points, got {args.delta:g}")
         if args.no_base:
             candidate = load_arm(args.candidate)
             if args.golden:
@@ -1000,10 +928,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         rules = levels.Levels.parse(args.levels)
         whole, adaptive = (base, candidate), None
         if args.max_spend is not None:
-            if args.mean == "naive" or not args.prices or not args.max_spend > 0:
-                raise ValueError(
-                    "--max-spend needs a positive limit, a betting --mean and --prices"
-                )
+            if not args.prices or not args.max_spend > 0:
+                raise ValueError("--max-spend needs a positive limit and --prices")
             cases = {c for c, _ in base.records} | {c for c, _ in candidate.records}
             rounds = min(complete(base, cases), complete(candidate, cases))
             if not rounds:
@@ -1037,23 +963,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             else ({}, {})
         )
         on_mean, on_checks = split(args.alpha, bool(blocking[0]))
-        mv = None
-        if args.mean == "naive":
-            v = naive(
-                {k: first_run(b) for k, (b, _) in pairs.items()},
-                {k: first_run(c) for k, (_, c) in pairs.items()},
-                args.threshold,
-                args.relative,
-            )
-        elif args.relative:
-            raise ValueError("--relative applies to the naive rule only")
-        else:
-            v, mv = betting(
-                pairs,
-                args.threshold,
-                mean.DEFAULT if args.mean == "betting" else args.mean,
-                on_mean,
-            )
+        v, mv = betting(
+            pairs,
+            args.delta,
+            mean.DEFAULT if args.mean == "betting" else args.mean,
+            on_mean,
+        )
         checks, reported = (
             (None, None)
             if early
@@ -1089,9 +1004,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if v.exit_code == PASS and spend and spend.outcome == "over":
             v = replace(v, outcome=VERDICTS[BUDGET_FAIL], exit_code=BUDGET_FAIL)
         run_cost = None
-        if (
-            mv and prices
-        ):  # one run of each version, reused base runs included: continuing pays for both
+        if prices:  # one run of each version, reused base runs included: continuing pays for both
             per_arm = []
             for arm, side in ((base, 0), (candidate, 1)):
                 spent = [record_cost(r, prices) for r in arm.records.values()]
@@ -1140,20 +1053,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "pass_rounds": need, "pass_usd": None if need is None else sum(map(cost_of, range(rounds + 1, need + 1))),
                 "cases": mv.cases, "silent_rounds": mv.runs_for_pass, "silent_rounds_twice": mv.runs_for_pass_twice,
             }  # fmt: skip
-        bound = alpha_line(args.alpha, mv is not None, bool(blocking[0]))
+        bound = alpha_line(args.alpha, bool(blocking[0]))
         text = markdown(
             v, base, candidate, costs, spend, checks, mv, lv, run_cost, bound, adaptive
         )
         report = {
             **asdict(v),
-            "threshold_pp": args.threshold,
-            "relative": args.relative,
+            "threshold_pp": args.delta,  # δ as given
             "alpha": {
                 "gate": args.alpha,
-                "mean": None if mv is None else on_mean,
+                "mean": on_mean,
                 "checks": on_checks if blocking[0] else None,
             },
-            "mean": None if mv is None else {**asdict(mv), "name": args.mean},
+            "mean": {**asdict(mv), "name": args.mean},
             "checks": checks_report(checks, rules) if checks else None,
             "levels": args.levels,
             "checks_mode": args.checks,
@@ -1179,7 +1091,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "base_reused": dict(
                 zip(("runs", "days_before_candidate"), reused(base, candidate))
             ),
-            # the naive rule reads only the first of these; betting and the rule on checks all
             "runs_per_case": {
                 "base": max(len(b) for b, _ in pairs.values()),
                 "candidate": max(len(c) for _, c in pairs.values()),

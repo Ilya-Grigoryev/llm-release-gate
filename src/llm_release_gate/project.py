@@ -32,10 +32,10 @@ class Pipeline:
     golden: str
     manifest: str | None = None
     inputs_url: str | None = None
-    k: int = 1
+    k: int = 5
     delta: float = 5.0
     alpha: float = 0.05  # the whole gate's, split between the rules (D-031)
-    mean: str = "naive"  # rule on the mean: naive or betting (D-026)
+    mean: str = "betting"  # rule on the mean (D-026), the only one since D-036
     checks: str = "block"  # the rule on checks blocks or only reports (D-003)
     levels: dict = field(
         default_factory=dict
@@ -99,6 +99,20 @@ def adaptive(p: Pipeline, path: Path, where: str) -> None:
         )
 
 
+def removed(raw: object, path: Path) -> None:
+    """Name the removed `mean: naive` (D-036) instead of listing the schema's values."""
+    if not isinstance(raw, dict):
+        return
+    named = raw.get("pipelines")
+    named = named.items() if isinstance(named, dict) else ()
+    for where, given in (("", raw), *((f"pipelines.{n}.", p) for n, p in named)):
+        if isinstance(given, dict) and given.get("mean") == "naive":
+            raise ValueError(
+                f"{path}: {where}mean: naive: the gate dropped the naive rule. The rule on the mean is betting "
+                "over k runs (default 5): set mean: betting or delete the line"
+            )
+
+
 def load(directory: Path) -> Project:
     """Read DIRECTORY/gate.yaml. Raises ValueError naming the file and each broken field."""
     path = Path(directory) / FILE
@@ -108,6 +122,7 @@ def load(directory: Path) -> Project:
         raise ValueError(f"{path}: {e.strerror}") from None
     except yaml.YAMLError as e:
         raise ValueError(f"{path}: {e}") from None
+    removed(raw, path)
     if found := protocol.describe(VALIDATOR, raw):
         raise ValueError(f"{path}: {'; '.join(found)}")
     for where, given in (
@@ -134,15 +149,8 @@ def load(directory: Path) -> Project:
             raise ValueError(
                 f"{path}: pipelines.{name}: budgets.cost_per_run_usd needs prices"
             )
-        if "max_spend_usd" in settings:
-            for need, ok in (
-                ("prices", "prices" in settings),
-                ("mean: betting", settings.get("mean") == "betting"),
-            ):
-                if not ok:
-                    raise ValueError(
-                        f"{path}: pipelines.{name}: max_spend_usd needs {need}"
-                    )
+        if "max_spend_usd" in settings and "prices" not in settings:
+            raise ValueError(f"{path}: pipelines.{name}: max_spend_usd needs prices")
         pipelines[name] = pl = Pipeline(
             name,
             p["config"],

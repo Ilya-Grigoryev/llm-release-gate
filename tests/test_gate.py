@@ -13,44 +13,24 @@ GOLDEN = REPO / "tests" / "fixtures" / "golden"
 [CASE] = load_cases(GOLDEN)
 
 
-@pytest.mark.parametrize(
-    "base, candidate, threshold, relative, outcome",
-    [
-        ({"a": 1.0, "b": 0.5}, {"a": 1.0, "b": 0.5}, 5, False, "pass"),
-        ({"a": 1.0, "b": 0.5}, {"a": 1.0, "b": 0.45}, 5, False, "pass"),  # -2.5 points
-        (
-            {"a": 1.0, "b": 0.5},
-            {"a": 1.0, "b": 0.25},
-            5,
-            False,
-            "quality fail",
-        ),  # -12.5
-        ({"a": 1.0, "b": 0.5}, {"a": 0.95, "b": 0.5}, 5, False, "pass"),  # exactly -2.5
-        (
-            {"a": 0.8, "b": 0.8},
-            {"a": 0.75, "b": 0.8},
-            2,
-            True,
-            "quality fail",
-        ),  # -2.5 > 2 % of 0.8
-        ({"a": 0.8, "b": 0.8}, {"a": 0.78, "b": 0.8}, 2, True, "pass"),  # -1.0 < 1.6
-    ],
-)
-def test_naive_rule(base, candidate, threshold, relative, outcome):
-    v = gate.naive(base, candidate, threshold, relative)
-    assert v.outcome == outcome
-    assert v.exit_code == (gate.PASS if outcome == "pass" else gate.QUALITY_FAIL)
+def scored(*scores):
+    return [{"case": "x", "rep": i, "score": v} for i, v in enumerate(scores)]
 
 
-def test_naive_lists_the_largest_drops_first():
-    v = gate.naive({"a": 1, "b": 1, "c": 1}, {"a": 0.75, "b": 0.25, "c": 1}, 5)
+def test_betting_lists_the_largest_drops_first():
+    pairs = {
+        k: (scored(1.0, 1.0), scored(c, c))
+        for k, c in (("a", 0.75), ("b", 0.25), ("c", 1.0))
+    }
+    v, _ = gate.betting(pairs, 5, mean.DEFAULT)
     assert [k for k, *_ in v.worse] == ["b", "a"]
     assert v.diff_pp == pytest.approx(-100 / 3)
 
 
-def test_naive_refuses_different_cases():
+@pytest.mark.parametrize("score", [float("nan"), 5.0, -0.5, True])
+def test_scores_outside_0_and_1_are_refused(score):
     with pytest.raises(ValueError):
-        gate.naive({"a": 1.0}, {"b": 1.0}, 5)
+        gate.betting({"a": (scored(1.0, 1.0), scored(1.0, score))}, 5, mean.DEFAULT)
 
 
 def test_exit_codes_are_distinct_and_clear_of_python_and_argparse():
@@ -97,14 +77,24 @@ def runs(tmp_path, monkeypatch, name, temperature, pipeline, golden=GOLDEN, k=1)
 
 
 def test_end_to_end_without_a_key(tmp_path, monkeypatch, capsys):
-    base = runs(tmp_path, monkeypatch, "base", 0, Fixed())
-    same = runs(tmp_path, monkeypatch, "same", 1, Fixed(date="01/01/2026 10:00"))
-    broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"))
+    base = runs(tmp_path, monkeypatch, "base", 0, Fixed(), k=5)
+    same = runs(tmp_path, monkeypatch, "same", 1, Fixed(date="01/01/2026 10:00"), k=5)
+    broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"), k=5)
     capsys.readouterr()
 
     report = tmp_path / "v.json"
     comment = tmp_path / "c.md"
-    args = ["--base", str(base), "--json", str(report), "--markdown", str(comment)]
+    # one case: a version that scores like the base passes at run 5 with δ 60; the broken check blocks
+    args = [
+        "--base",
+        str(base),
+        "--delta",
+        "60",
+        "--json",
+        str(report),
+        "--markdown",
+        str(comment),
+    ]
     assert gate.main([*args, "--candidate", str(same)]) == gate.PASS
     assert json.loads(report.read_text())["outcome"] == "pass"
 
@@ -133,8 +123,8 @@ def test_different_sets_are_an_infra_error(tmp_path, monkeypatch, capsys):
 
 
 def test_a_missing_score_needs_the_golden_set(tmp_path, monkeypatch, capsys):
-    base = runs(tmp_path, monkeypatch, "base", 0, Fixed())
-    cand = runs(tmp_path, monkeypatch, "cand", 1, Fixed(total="21.50"))
+    base = runs(tmp_path, monkeypatch, "base", 0, Fixed(), k=4)
+    cand = runs(tmp_path, monkeypatch, "cand", 1, Fixed(total="21.50"), k=4)
     records = [json.loads(line) for line in cand.read_text().splitlines()]
     for r in records:  # as if the scorer had failed when the answer was paid for
         r.update(hits=None, score=None, score_error="KeyError: 'total'")
@@ -161,39 +151,12 @@ def test_a_missing_file_is_an_infra_error_not_a_crash(tmp_path, capsys):
     assert code == gate.INFRA_ERROR
 
 
-@pytest.mark.parametrize(
-    "base, candidate, threshold, relative",
-    [
-        ({"a": 1.0}, {"a": 0.95}, 5, False),  # 1.0 - 0.95 is not exactly 0.05 in floats
-        ({"a": 0.7}, {"a": 0.65}, 5, False),
-        (
-            {f"c{i}": 1.0 for i in range(30)},
-            {**{f"c{i}": 1.0 for i in range(30)}, **{f"c{i}": 0.75 for i in range(6)}},
-            5,
-            False,
-        ),
-        ({"a": 0.8}, {"a": 0.76}, 5, True),  # 5 % of 0.8 is exactly 4 points
-    ],
-)
-def test_a_drop_exactly_at_the_limit_passes(base, candidate, threshold, relative):
-    v = gate.naive(base, candidate, threshold, relative)
-    assert v.outcome == "pass" and v.diff_pp == pytest.approx(-v.limit_pp)
-
-
-@pytest.mark.parametrize(
-    "threshold, base, candidate",
-    [
-        (float("nan"), {"a": 1.0}, {"a": 0.5}),
-        (float("inf"), {"a": 1.0}, {"a": 0.5}),
-        (-5, {"a": 1.0}, {"a": 1.0}),
-        (5, {"a": 1.0}, {"a": float("nan")}),
-        (5, {"a": 5.0}, {"a": 1.0}),
-        (5, {"a": True}, {"a": 1.0}),
-    ],
-)
-def test_bad_numbers_are_refused(threshold, base, candidate):
-    with pytest.raises(ValueError):
-        gate.naive(base, candidate, threshold)
+@pytest.mark.parametrize("delta", ["nan", "inf", "-5", "0", "100"])
+def test_a_delta_outside_its_range_is_refused(tmp_path, monkeypatch, capsys, delta):
+    base = runs(tmp_path, monkeypatch, "base", 0, Fixed())
+    args = ["--base", str(base), "--candidate", str(base), "--delta", delta]
+    assert gate.main(args) == gate.INFRA_ERROR
+    assert "delta must lie in (0, 100) points" in capsys.readouterr().err
 
 
 def test_the_report_says_how_many_runs_were_there(tmp_path, monkeypatch, capsys):
@@ -203,19 +166,19 @@ def test_the_report_says_how_many_runs_were_there(tmp_path, monkeypatch, capsys)
     runner.main(
         ["--config", str(cfg), "--golden", str(GOLDEN), "-k", "3", "--out", str(base)]
     )
-    cand = runs(tmp_path, monkeypatch, "cand", 1, Fixed())
+    cand = runs(tmp_path, monkeypatch, "cand", 1, Fixed(), k=2)
     report = tmp_path / "v.json"
     assert (
         gate.main(
             ["--base", str(base), "--candidate", str(cand), "--json", str(report)]
         )
-        == 0
+        == gate.INCONCLUSIVE
     )
     assert json.loads(report.read_text())["runs_per_case"] == {
         "base": 3,
-        "candidate": 1,
+        "candidate": 2,
     }
-    assert "first run of each version" in capsys.readouterr().out
+    assert "1 cases, 2 runs of each version" in capsys.readouterr().out
 
 
 def test_unwritable_report_and_bad_arguments(tmp_path, monkeypatch, capsys):
@@ -226,7 +189,7 @@ def test_unwritable_report_and_bad_arguments(tmp_path, monkeypatch, capsys):
         == gate.INFRA_ERROR
     )
     with pytest.raises(SystemExit) as e:
-        gate.main([*args, "--threshold", "abc"])
+        gate.main([*args, "--delta", "abc"])
     assert e.value.code == 2
 
 
@@ -255,12 +218,6 @@ def test_a_comment_is_not_left_behind_when_the_verdict_cannot_be_saved(
     assert not comment.exists()
 
 
-def test_the_comment_shows_the_limit_at_the_same_precision():
-    v = gate.naive({"a": 1.0, "b": 1.0}, {"a": 0.9, "b": 1.0}, 5)
-    text = gate.markdown(v, *[gate.Arm("c" * 64, "s" * 64, "metrics/4", {})] * 2)
-    assert "(-5.00 points, blocks below -5.00)" in text
-
-
 def test_the_comment_shows_what_the_decision_cost(tmp_path, monkeypatch, capsys):
     base = runs(tmp_path, monkeypatch, "base", 0, Fixed())
     cand = runs(tmp_path, monkeypatch, "cand", 1, Fixed())
@@ -270,7 +227,7 @@ def test_the_comment_shows_what_the_decision_cost(tmp_path, monkeypatch, capsys)
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
     args = ["--base", str(base), "--candidate", str(cand), "--prices", str(prices)]
     args += ["--json", str(report), "--markdown", str(comment)]
-    assert gate.main(args) == gate.PASS
+    assert gate.main(args) == gate.INCONCLUSIVE
     one = (100 * 0.40 + 20 * 1.60) / 1e6  # one case, 100 input and 20 output tokens
     assert json.loads(report.read_text())["cost_usd"] == pytest.approx(
         {"base": one, "candidate": one}
@@ -281,7 +238,7 @@ def test_the_comment_shows_what_the_decision_cost(tmp_path, monkeypatch, capsys)
 @pytest.mark.parametrize(
     "prices, code, text",
     [
-        ("gpt-5: [1, 1]\n", gate.PASS, "has no price"),
+        ("gpt-5: [1, 1]\n", gate.INCONCLUSIVE, "has no price"),
         ("gpt-4.1-mini: [0.40]\n", gate.INFRA_ERROR, None),
         ("gpt-4.1-mini: [-1, 1]\n", gate.INFRA_ERROR, None),
     ],
@@ -322,7 +279,7 @@ def test_the_comment_names_every_outcome(outcome, icon):
 
 def test_the_comment_warns_about_a_model_without_a_date():
     arm = gate.Arm("c" * 64, "s" * 64, "metrics/5", {}, frozenset({"gpt-6-luna"}))
-    v = gate.naive({"a": 1.0}, {"a": 1.0}, 5)
+    v = gate.Verdict("pass", 0, 1.0, 1.0, 0.0, 5.0, "rule", 1, [])
     assert "Model without a date (gpt-6-luna)" in gate.markdown(v, arm, arm)
 
 
@@ -352,13 +309,13 @@ def test_the_json_report_lists_models_without_a_date(tmp_path, monkeypatch):
     code = gate.main(
         ["--base", str(records[0]), "--candidate", str(records[1]), "--json", str(out)]
     )
-    assert code == 0 and js.loads(out.read_text())["models_without_date"] == [
-        "gpt-6-luna"
-    ]
+    assert code == gate.INCONCLUSIVE and js.loads(out.read_text())[
+        "models_without_date"
+    ] == ["gpt-6-luna"]
 
 
 def test_without_a_base_the_candidate_is_reported_and_passes(tmp_path, monkeypatch):
-    candidate = runs(tmp_path, monkeypatch, "candidate", 0, Fixed())
+    candidate = runs(tmp_path, monkeypatch, "candidate", 0, Fixed(), k=2)
     prices = tmp_path / "prices.yaml"
     prices.write_text("gpt-4.1-mini-2025-04-14: [1, 1]\n")
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
@@ -375,7 +332,9 @@ def test_without_a_base_the_candidate_is_reported_and_passes(tmp_path, monkeypat
     verdict = json.loads(report.read_text())
     assert verdict["outcome"] == "no base" and verdict["candidate_mean"] == 1.0
     assert verdict["budget"]["over"] and verdict["base_config"] is None
-    assert "does not block on it" in comment.read_text()
+    assert verdict["runs_per_case"] == {"base": 0, "candidate": 2}
+    text = comment.read_text()
+    assert "does not block on it" in text and "on 1 cases (2 runs of each)" in text
 
 
 @pytest.mark.parametrize(
@@ -395,17 +354,17 @@ def test_the_age_of_reused_runs_reads_as_hours_or_days():
     ]
 
 
-def test_a_check_broken_in_every_run_blocks_while_the_mean_holds(
+def test_a_check_broken_in_every_run_blocks_while_the_mean_is_open(
     tmp_path, monkeypatch, capsys
 ):
     base = runs(tmp_path, monkeypatch, "base", 0, Fixed(), k=4)
     broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"), k=4)
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
-    args = ["--base", str(base), "--candidate", str(broken), "--threshold", "30"]
+    args = ["--base", str(base), "--candidate", str(broken), "--delta", "30"]
     args += ["--json", str(report), "--markdown", str(comment)]
     assert (
         gate.main(args) == gate.QUALITY_FAIL
-    )  # the mean lost 25 points, under the threshold
+    )  # the mean lost 25 points, under δ, and 4 runs do not decide it
     checks = json.loads(report.read_text())["checks"]
     assert (checks["outcome"], checks["splits"], checks["runs_to_block"]) == (
         "block",
@@ -424,7 +383,7 @@ def test_a_check_broken_in_every_run_blocks_while_the_mean_holds(
     assert f"| {CASE.id} | total | 4/4 | 0/4 | 0.014 |" in text
     assert "p: the share of the 70 splits of these runs between the versions" in text
 
-    assert gate.main([*args, "--checks", "report"]) == gate.PASS
+    assert gate.main([*args, "--checks", "report"]) == gate.INCONCLUSIVE
     assert json.loads(report.read_text())["checks"]["outcome"] == "report"
     assert "the mode `report` does not block on them" in comment.read_text()
 
@@ -435,10 +394,10 @@ def test_with_one_run_the_comment_says_the_checks_cannot_block(
     base = runs(tmp_path, monkeypatch, "base", 0, Fixed())
     broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"))
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
-    args = ["--base", str(base), "--candidate", str(broken), "--threshold", "30"]
+    args = ["--base", str(base), "--candidate", str(broken), "--delta", "30"]
     assert (
         gate.main([*args, "--json", str(report), "--markdown", str(comment)])
-        == gate.PASS
+        == gate.INCONCLUSIVE
     )
     checks = json.loads(report.read_text())["checks"]
     assert (checks["can_block"], checks["runs"]) == (False, [1, 1])
@@ -536,7 +495,7 @@ def test_a_check_scored_on_one_side_only_is_counted_even_with_nothing_to_test():
     )
 
 
-def betting_args(tmp_path, monkeypatch, base, candidate, k, threshold):
+def betting_args(tmp_path, monkeypatch, base, candidate, k, delta):
     b = runs(tmp_path, monkeypatch, "base", 0, base, k=k)
     c = runs(tmp_path, monkeypatch, "cand", 1, candidate, k=k)
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
@@ -545,8 +504,8 @@ def betting_args(tmp_path, monkeypatch, base, candidate, k, threshold):
         str(b),
         "--candidate",
         str(c),
-        "--threshold",
-        str(threshold),
+        "--delta",
+        str(delta),
         "--mean",
         "cases-c0.5",
     ]
@@ -623,11 +582,12 @@ def test_a_broken_check_still_blocks_an_inconclusive_mean(
     assert (v["mean"]["outcome"], v["checks"]["outcome"]) == ("inconclusive", "block")
 
 
-def test_betting_takes_the_default_method_and_refuses_relative(
+def test_betting_is_the_rule_on_the_mean_and_the_naive_one_is_gone(
     tmp_path, monkeypatch, capsys
 ):
     args, report, _ = betting_args(tmp_path, monkeypatch, Fixed(), Fixed(), 2, 5)
-    args[args.index("cases-c0.5")] = "betting"
+    i = args.index("--mean")
+    del args[i : i + 2]
     assert gate.main(args) == gate.INCONCLUSIVE
     v = json.loads(report.read_text())["mean"]
     assert (v["name"], v["method"], v["runs_for_pass"]) == (
@@ -635,8 +595,10 @@ def test_betting_takes_the_default_method_and_refuses_relative(
         "betting on case runs, c 0.75",
         96,
     )  # E-006
-    assert gate.main([*args, "--relative"]) == gate.INFRA_ERROR
-    assert "--relative applies to the naive rule only" in capsys.readouterr().err
+    for gone in (["--mean", "naive"], ["--relative"], ["--threshold", "5"]):
+        with pytest.raises(SystemExit) as e:
+            gate.main([*args, *gone])
+        assert e.value.code == 2
 
 
 def prices_file(tmp_path):
@@ -656,7 +618,7 @@ def levels_args(tmp_path, monkeypatch, candidate, rules, *extra):
         str(c),
         "--golden",
         str(GOLDEN),
-        "--threshold",
+        "--delta",
         "30",
     ]
     args += [
@@ -704,7 +666,7 @@ def test_a_normal_check_under_report_is_listed_not_blocked(
         "--checks",
         "report",
     )
-    assert gate.main(args) == gate.PASS
+    assert gate.main(args) == gate.INCONCLUSIVE  # 4 runs leave the mean open
     v = json.loads(report.read_text())
     assert (
         v["checks"]["broken"] == []
@@ -718,7 +680,7 @@ def test_a_normal_check_under_report_is_listed_not_blocked(
     assert [(w["check"], w["level"]) for w in v["warnings"]] == [("total", "normal")]
     assert v["checks_mode"] == "report"
     assert comment.read_text().startswith(
-        "**Release gate: ✅ pass · ⚠️ 1 reported check worse**"
+        "**Release gate: ⚠️ inconclusive · ⚠️ 1 reported check worse**"
     )
 
 
@@ -728,7 +690,7 @@ def test_a_minor_check_leaves_the_score_and_only_warns(tmp_path, monkeypatch, ca
         tmp_path, monkeypatch, Fixed(total="21.50"), {"minor": ["total"]}
     )
     capsys.readouterr()
-    assert gate.main(args) == gate.PASS
+    assert gate.main(args) == gate.INCONCLUSIVE
     v = json.loads(report.read_text())
     assert (v["base_mean"], v["candidate_mean"]) == (
         1.0,
@@ -738,7 +700,7 @@ def test_a_minor_check_leaves_the_score_and_only_warns(tmp_path, monkeypatch, ca
         ("total", "minor", [0, 4])
     ]
     assert comment.read_text().startswith(
-        "**Release gate: ✅ pass · ⚠️ 1 minor check worse**"
+        "**Release gate: ⚠️ inconclusive · ⚠️ 1 minor check worse**"
     )
     out = capsys.readouterr().out
     assert (
@@ -753,7 +715,7 @@ def test_without_github_actions_there_is_no_annotation(tmp_path, monkeypatch, ca
         tmp_path, monkeypatch, Fixed(total="21.50"), {"minor": ["total"]}
     )
     capsys.readouterr()
-    assert gate.main(args) == gate.PASS
+    assert gate.main(args) == gate.INCONCLUSIVE
     assert "::warning" not in capsys.readouterr().out
 
 
@@ -779,7 +741,7 @@ def test_levels_that_match_nothing_are_named(tmp_path, monkeypatch, capsys):
     args, report, comment = levels_args(
         tmp_path, monkeypatch, Fixed(), {"critical": ["credit-*"]}
     )
-    assert gate.main(args) == gate.PASS
+    assert gate.main(args) == gate.INCONCLUSIVE
     assert (
         "⚠️ Levels that match no check of this set: critical: credit-*."
         in comment.read_text()
@@ -830,22 +792,15 @@ def test_the_gate_splits_its_alpha_between_the_rules():
         0.05,
         0.025,
     )  # no check can block: all for the mean
-    assert gate.alpha_line(0.05, True, True) == (
+    assert gate.alpha_line(0.05, True) == (
         "False blocks: α 0.05 for the gate, 0.025 to the rule on the mean and 0.025 to the rule on checks."
     )
-    assert (
-        "all of it to the rule on the mean, since no check can block"
-        in gate.alpha_line(0.05, True, False)
-    )
-    assert gate.alpha_line(0.05, False, True) == (
-        "False blocks: α 0.025 to the rule on checks; the naive rule on the mean has no α."
-    )
-    assert gate.alpha_line(0.05, False, False).startswith(
-        "False blocks: no check can block"
+    assert gate.alpha_line(0.05, False) == (
+        "False blocks: α 0.05 for the gate, all of it to the rule on the mean, since no check can block."
     )
 
 
-@pytest.mark.parametrize("k, code", [(4, gate.PASS), (5, gate.QUALITY_FAIL)])
+@pytest.mark.parametrize("k, code", [(4, gate.INCONCLUSIVE), (5, gate.QUALITY_FAIL)])
 def test_a_lower_alpha_needs_more_runs_for_a_check_to_block(
     tmp_path, monkeypatch, capsys, k, code
 ):
@@ -853,13 +808,16 @@ def test_a_lower_alpha_needs_more_runs_for_a_check_to_block(
     base = runs(tmp_path, monkeypatch, "base", 0, Fixed(), k=k)
     broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"), k=k)
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
-    args = ["--base", str(base), "--candidate", str(broken), "--threshold", "30"]
+    args = ["--base", str(base), "--candidate", str(broken), "--delta", "30"]
     args += ["--alpha", "0.025", "--json", str(report), "--markdown", str(comment)]
     assert gate.main(args) == code
     v = json.loads(report.read_text())
-    assert v["alpha"] == {"gate": 0.025, "mean": None, "checks": 0.0125}
+    assert v["alpha"] == {"gate": 0.025, "mean": 0.0125, "checks": 0.0125}
     assert (v["checks"]["alpha"], v["checks"]["runs_to_block"]) == (0.0125, 5)
-    assert "False blocks: α 0.0125 to the rule on checks" in comment.read_text()
+    assert (
+        "0.0125 to the rule on the mean and 0.0125 to the rule on checks"
+        in comment.read_text()
+    )
 
 
 def test_the_rule_on_the_mean_gets_all_of_alpha_when_no_check_can_block(
@@ -888,7 +846,7 @@ def test_a_critical_check_keeps_half_of_alpha_under_report(
     args, report, _ = levels_args(
         tmp_path, monkeypatch, Fixed(), {"critical": ["total"]}, "--checks", "report"
     )
-    gate.main([*args, "--mean", "betting"])
+    gate.main(args)
     assert json.loads(report.read_text())["alpha"] == {
         "gate": 0.05,
         "mean": 0.025,

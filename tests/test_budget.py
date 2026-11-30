@@ -72,11 +72,14 @@ def prices(tmp_path):
 def test_the_gate_fails_a_budget_only_when_quality_passed(
     tmp_path, monkeypatch, capsys
 ):
-    base = runs(tmp_path, monkeypatch, "base", 0, Fixed())
-    same = runs(tmp_path, monkeypatch, "same", 1, Fixed())
-    broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"))
+    # one case: a version that scores like the base passes at run 5 with δ 60
+    base = runs(tmp_path, monkeypatch, "base", 0, Fixed(), k=5)
+    same = runs(tmp_path, monkeypatch, "same", 1, Fixed(), k=5)
+    broken = runs(tmp_path, monkeypatch, "broken", 1, Fixed(total="21.50"), k=5)
     report, comment = tmp_path / "v.json", tmp_path / "c.md"
     args = [
+        "--delta",
+        "60",
         "--base",
         str(base),
         "--prices",
@@ -193,6 +196,6 @@ def test_a_limit_the_runs_cannot_decide_says_so(tmp_path, monkeypatch, capsys):
         str(comment),
     ]
     assert (
-        gate.main(args) == gate.PASS
+        gate.main(args) == gate.INCONCLUSIVE
     )  # one run of 0.5 s cannot show the 95th percentile above 0.1 s
     assert "not checked: latency: too few runs for a lower end" in comment.read_text()

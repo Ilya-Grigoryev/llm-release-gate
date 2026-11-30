@@ -482,7 +482,7 @@ def one(
     decide = [
         *PYTHON, "-m", "llm_release_gate.gate",
         *(["--base", str(dest / "base.jsonl")] if base else ["--no-base"]), "--candidate", str(dest / "candidate.jsonl"),
-        "--golden", str(golden), "--threshold", str(p.delta), "--alpha", str(p.alpha), "--mean", p.mean, "--checks", p.checks,
+        "--golden", str(golden), "--delta", str(p.delta), "--alpha", str(p.alpha), "--mean", p.mean, "--checks", p.checks,
         *(["--levels", json.dumps(p.levels)] if p.levels else []),
         "--markdown", str(dest / "comment.md"), "--json", str(dest / "verdict.json"),
         *(["--prices", prices] if prices else []),

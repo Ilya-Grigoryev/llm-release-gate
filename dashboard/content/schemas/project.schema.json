@@ -136,25 +136,25 @@
       "additionalProperties": false
     },
     "k": {
-      "description": "Runs per case and version (default 1). The naive rule on the mean reads the first; the betting rule, the rule on checks and budgets use all. Ignored with max_spend_usd.",
+      "description": "Runs per case and version (default 5); the rules and budgets read all of them. The rule on the mean decides from run 2; at alpha 0.05 a check can block from run 4. Ignored with max_spend_usd.",
       "type": "integer",
-      "minimum": 1
+      "minimum": 2
     },
     "delta": {
-      "description": "The loss in points of the mean score that matters (default 5): the naive rule blocks a larger drop; the betting rule passes when the loss is shown to be smaller and blocks when shown to be larger.",
+      "description": "The loss in points of the mean score that matters (default 5): the rule on the mean passes when the loss is shown to be smaller and blocks when shown to be larger.",
       "type": "number",
-      "minimum": 0
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 100
     },
     "alpha": {
-      "description": "How often the gate as a whole may block a candidate that is no worse (default 0.05). The gate splits it: half to the betting rule on the mean, half to the rule on checks, all to the rule on the mean when no check can block. The betting rule's share also covers its wrong passes of a loss over delta; the naive rule takes no share. A lower alpha needs more runs to decide; with max_spend_usd and checks that may block, at least 0.001.",
+      "description": "How often the gate as a whole may block a candidate that is no worse (default 0.05). The gate splits it: half to the rule on the mean, half to the rule on checks, all to the rule on the mean when no check can block. The mean's share also covers its wrong passes of a loss over delta. A lower alpha needs more runs to decide; with max_spend_usd and checks that may block, at least 0.001.",
       "type": "number",
       "exclusiveMinimum": 0,
       "exclusiveMaximum": 0.5
     },
     "mean": {
-      "description": "Rule on the mean (default naive): naive compares the first run of each version with delta; betting reads all runs and gives pass, block or inconclusive (needs k of at least 2).",
+      "description": "Rule on the mean: betting, the default and only value. It reads all runs and gives pass, block or inconclusive. The gate dropped the naive rule (one run against delta).",
       "enum": [
-        "naive",
         "betting"
       ]
     },
@@ -234,7 +234,7 @@
       "maximum": 365
     },
     "max_spend_usd": {
-      "description": "Adaptive runs, instead of k (needs mean: betting and prices): the gate buys rounds, one run of every case by both versions, until it decides or the next round, priced like the last one, would take this job over this many USD. Checks and budgets are read once, on rounds 1 to 5 (1 to 2 when no check can block). A re-run of the job continues where it stopped with the rounds already paid for, both versions as they ran together.",
+      "description": "Adaptive runs, instead of k (needs prices): the gate buys rounds, one run of every case by both versions, until it decides or the next round, priced like the last one, would take this job over this many USD. Checks and budgets are read once, on rounds 1 to 5 (1 to 2 when no check can block). A re-run of the job continues where it stopped with the rounds already paid for, both versions as they ran together.",
       "type": "number",
       "exclusiveMinimum": 0
     },

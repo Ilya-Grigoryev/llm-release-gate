@@ -28,7 +28,7 @@ describe("schemaView", () => {
     expect(text(rows.prepare.type)).toBe("array of string");
     expect(rows.prepare.rules).toEqual(["at least 1 item", "each: not empty"]);
     expect(text(rows.k.type)).toBe("integer");
-    expect(rows.k.rules).toEqual(["≥ 1"]);
+    expect(rows.k.rules).toEqual(["≥ 2"]);
     expect(rows.k.description).toMatch(/Runs per case/);
     expect(rows.alpha.rules).toEqual(["> 0 and < 0.5"]);
     expect(text(rows.budgets.type)).toBe("[budgets](#budgets)");

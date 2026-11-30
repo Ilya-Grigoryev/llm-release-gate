@@ -90,7 +90,7 @@ def table(tmp_path):
 def args(dest, prices, limit, delta=50, more=()):
     return [
         "--base", str(dest / "base.jsonl"), "--candidate", str(dest / "candidate.jsonl"), "--golden", str(GOLDEN),
-        "--threshold", str(delta), "--mean", "betting", "--prices", str(prices), "--max-spend", str(limit),
+        "--delta", str(delta), "--mean", "betting", "--prices", str(prices), "--max-spend", str(limit),
         "--json", str(dest / "verdict.json"), "--markdown", str(dest / "comment.md"), *more,
     ]  # fmt: skip
 
@@ -166,7 +166,7 @@ def test_a_limit_before_k_c_decides_nothing_and_a_rerun_continues_with_the_same_
 def test_a_check_broken_in_every_run_blocks_at_k_c(tmp_path, table):
     # the mean alone would need about 28 rounds for this loss; the checks read at round 5 block and name the date
     code, asked, v, comment = loop(
-        tmp_path, table, 10, candidate=(WRONG_DATE,), more=("--threshold", "5")
+        tmp_path, table, 10, candidate=(WRONG_DATE,), more=("--delta", "5")
     )
     assert code == gate.QUALITY_FAIL and v["runs"] == 5 and asked == [1, 5]
     assert [u["check"] for u in v["checks"]["broken"]] == ["date"]
@@ -226,7 +226,7 @@ def test_no_pass_in_sight_says_so(tmp_path, table):
         table,
         2,
         candidate=(worse,),
-        more=("--threshold", "30", "--checks", "report"),
+        more=("--delta", "30", "--checks", "report"),
     )
     assert (
         code == gate.INCONCLUSIVE
@@ -244,7 +244,7 @@ def test_the_gate_buys_at_most_60_rounds(tmp_path):
     free = tmp_path / "free.yaml"
     free.write_text(f"{MODEL}: [0, 0]\n")
     # a loss of exactly delta: neither capital grows, and rounds cost nothing, so only the cap stops it
-    more = ("--threshold", "25", "--checks", "report")
+    more = ("--delta", "25", "--checks", "report")
     code, asked, v, comment = loop(
         tmp_path, free, 1, candidate=(WRONG_DATE,), more=more
     )
