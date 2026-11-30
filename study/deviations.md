@@ -1,3 +1,23 @@
 # Deviations from the pre-registrations
 
 Each entry: date, which pre-registration, what changed, why, and whether data had been looked at.
+
+## 30.11.2026 · drift-job.md · scheduled jobs start 7–9 hours late
+
+- **What.** GitHub starts the scheduled jobs late: `23 2 * * *` (night) at about 10:40–11:50 UTC and `23 14 * * *`
+  (afternoon) at about 21:50–23:10 UTC, from 25.11. on, for workbench-support and receipt-intake alike; telecom's
+  `37 15 * * 1,4` started at 23:59 UTC on 26.11. The two daily jobs stay about 12 hours apart, and the afternoon job
+  still carries the change pair (the workflow keys it on the cron string, not on the clock).
+- **Consequence.** "Night" and "afternoon" in the plan mean the cron slot, not the time of day. Every record keeps its
+  real `timestamp` and every job its `run.json`; Question 3 (time of day) uses those, not the cron.
+- **Data looked at.** Only start times of jobs (`gh run list`), an operational field. No change to the schedule.
+
+## 30.11.2026 · drift-job.md · one exit code seen before the analysis
+
+- **What.** While building the pool dispatcher, an agent printed the `meta.json` of one drift job
+  (workbench-support run 46314442761, 29.11.) and so saw the gate's exit code of that job's change pair. The value is
+  not repeated here or elsewhere; no score, check or other exit code was seen.
+- **Consequence.** One verdict of 42 planned change-pair jobs of one setting was seen. The analysis rules were fixed
+  before (24.11.) and nothing was changed after it. `drift-status.py` and `dispatch.py` read `meta.json` only for the
+  pair names and never print exit codes; nobody opens it by hand.
+- **Data looked at.** That one exit code.
