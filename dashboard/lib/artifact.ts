@@ -140,6 +140,9 @@ export function latest(records: Rec[]): Rec[] {
   return [...by.values()];
 }
 
+/** A verdict of the gate's former naive rule (v0.1.0-dev.24 and earlier): it compared both versions without the betting rule. */
+export const naiveVerdict = (v: Verdict | null | undefined) => !!v && !v.mean && v.base_mean != null;
+
 export type Summary = {
   outcome: string;
   exit_code: number;

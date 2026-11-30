@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Crumbs } from "@/components/crumbs";
 import { Json } from "@/components/json";
 import { Hit, Outcome } from "@/components/outcome";
-import { compareCases, setChange, share } from "@/lib/artifact";
+import { compareCases, naiveVerdict, setChange, share } from "@/lib/artifact";
 import { date, points, score, short, usd } from "@/lib/format";
 import { loadRun } from "@/lib/load";
 
@@ -120,7 +120,7 @@ export default async function Run(props: PageProps<"/[owner]/[repo]/runs/[id]">)
       <p className="mt-1 text-sm text-ink-2">
         {changed} of {rows.length} changed between the versions; they come first, the most worsened at the top.
         {reps > 1 && ` Scores average the ${reps} runs of a case.`}
-        {reps > 1 && v?.rule?.startsWith("naive rule") && " The gate's former naive rule gave this verdict from the first run of each."}
+        {reps > 1 && naiveVerdict(v) && " The gate's former naive rule gave this verdict from the first run of each."}
       </p>
       {rescored && (
         <p className="mt-2 rounded-md bg-canvas px-3 py-2 text-sm text-ink-2">

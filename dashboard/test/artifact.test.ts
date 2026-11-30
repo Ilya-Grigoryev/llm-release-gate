@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { compareCases, gateArtifact, latest, parseArtifact, parseCases, setChange, summarize, type Rec } from "../lib/artifact";
+import { compareCases, gateArtifact, latest, naiveVerdict, parseArtifact, parseCases, setChange, summarize, type Rec } from "../lib/artifact";
 
 const rec = (fields: Partial<Rec> & Pick<Rec, "case">): Rec => ({ rep: 0, config_hash: "c1", score: 1, hits: {}, ...fields });
 const lines = (rs: Rec[]) => rs.map((r) => JSON.stringify(r)).join("\n") + "\n";
@@ -72,6 +72,13 @@ describe("parseArtifact", () => {
     const p = parseArtifact(zipSync({ "verdict.json": strToU8(JSON.stringify(naive)) }));
     expect([p.verdict?.mean, p.verdict?.limit_pp, p.verdict?.rule]).toEqual([null, 5, naive.rule]);
     expect(summarize(p)).toMatchObject({ outcome: "quality fail", diff_pp: -50, cost: 0.03 });
+    // 17.–24.10.: no `mean` key, and a rule without the "naive rule" prefix
+    const older = parseArtifact(zipSync({ "verdict.json": strToU8(JSON.stringify({ ...verdict, limit_pp: 5, rule: "block if the mean drops by more than 5 points" })) }));
+    expect([naiveVerdict(p.verdict), naiveVerdict(older.verdict)]).toEqual([true, true]);
+    const betting = { ...verdict, mean: { lower: -0.1, upper: 0.02, delta: 0.05, decided_at: null } };
+    const unchanged = { outcome: "unchanged", exit_code: 0, base_mean: null, candidate_mean: null, diff_pp: null };
+    const noBase = { outcome: "no base", exit_code: 0, base_mean: null, candidate_mean: 0.75, diff_pp: null };
+    expect([betting, unchanged, noBase, null].map((v) => naiveVerdict(v as never))).toEqual([false, false, false, false]);
   });
 
   it("summarizes a version the request did not change", () => {
