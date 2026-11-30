@@ -1509,6 +1509,9 @@ def test_rounds_replace_the_money_limit(repo):
     assert sorted(reps(out / "candidate.jsonl")) == [0, 1]
     with pytest.raises(SystemExit):
         pr.main(["--base", "HEAD", "--out", str(repo.parent / "x"), "--rounds", "0"])
+    # one round leaves the rule on the mean undecided, as k: 1 would
+    with pytest.raises(SystemExit):
+        pr.main(["--base", "HEAD", "--out", str(repo.parent / "x"), "--rounds", "1"])
 
 
 def test_adaptive_runs_turn_only_their_final_pass(repo):

@@ -1021,8 +1021,10 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--refresh needs --cache and --out")
     if not (args.refresh or (args.base and args.out)):
         p.error("give --base and --out")
-    if args.rounds is not None and (args.rounds < 1 or args.refresh):
-        p.error("--rounds needs a count of at least 1 and does not go with --refresh")
+    if args.rounds is not None and (args.rounds < 2 or args.refresh):
+        p.error(
+            "--rounds needs a count of at least 2, as k does, and does not go with --refresh"
+        )
     if args.pipeline not in (None, *settings.pipelines):
         p.error(f"gate.yaml has no pipeline {args.pipeline!r}")
     candidate, out = args.project.resolve(), args.out.resolve()
