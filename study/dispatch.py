@@ -8,13 +8,14 @@
    than its tag's, or other models for one requested name is dropped and recorded once more at the end of its window;
 4. forecast the money per calendar week (study, drift job, F's estimate) and for B-F; over $150 a week or $301 in all,
    apply the registered cuts;
-5. dispatch the slot's sessions back to back, at most 3 study runs at once, and wait for them; stop on a provider credit
-   or configuration error, a GitHub billing error or 3 failed sessions in a row;
+5. dispatch the slot's sessions back to back, at most 3 study runs at once and a chain (D) alone, and wait for them;
+   stop on a provider credit or configuration error, a GitHub billing error or 3 failed sessions in a row;
 6. log to dispatch.log and write status.json.
 
 Never prints or stores scores, checks, verdicts or the gate's exit codes.
 
   uv run python study/dispatch.py [--dry-run] [--slot YYYY-MM-DDTHH:MM] [--fetch-only]
+  cp study/systemd/* ~/.config/systemd/user/ && systemctl --user enable --now study-dispatch.timer
 """
 
 import argparse
@@ -286,6 +287,11 @@ def cuts(
         rest.remove(r)
         weeks, total, over, too_much = sums()
     return acts, dict(weeks), total
+
+
+def may_start(e: dict, running: int, chain: bool) -> bool:
+    """At most 3 study runs at once; a chain runs 6 versions, about 24 calls at once, so it runs alone."""
+    return running < AT_ONCE and not chain and not (e["setting"] == "chain" and running)
 
 
 def free_slot(e: dict, live: list, after: datetime, days: list):
@@ -929,7 +935,8 @@ class Slot:
             if STOP.is_file():
                 due = []
             n = sum(r["status"] != "completed" for r in list_runs("study.yml"))
-            while due and n < AT_ONCE:
+            chain = any(e["setting"] == "chain" for e, _ in active.values())
+            while due and may_start(due[0], n, chain):
                 e = due.pop(0)
                 if self.missing(e):
                     self.refresh_tags()
@@ -947,11 +954,11 @@ class Slot:
                     continue
                 self.log(f"{e['session']} dispatched: run {rid} ({e['repo']})")
                 active[rid] = (e, datetime.now(UTC))
-                n += 1
+                n, chain = n + 1, e["setting"] == "chain"
             self.save()
             if not due and not active:
                 break
-            time.sleep(POLL_S)  # also while other study runs fill the 3 places
+            time.sleep(POLL_S)  # also while other study runs hold the places
             done = []
             for rid, (e, t0) in active.items():
                 v = json.loads(

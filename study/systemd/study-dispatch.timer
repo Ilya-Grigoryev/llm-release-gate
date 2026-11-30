@@ -1,0 +1,10 @@
+[Unit]
+Description=Study session slots at 07:00, 13:00 and 19:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 07,13,19:00:00 UTC
+Persistent=false
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

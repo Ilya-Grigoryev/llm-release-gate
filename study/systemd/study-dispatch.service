@@ -1,0 +1,10 @@
+[Unit]
+Description=Dispatch the study sessions of the current slot
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/7.Semester/Bachelorarbeit/llm-release-gate
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --quiet python study/dispatch.py
+TimeoutStartSec=12h

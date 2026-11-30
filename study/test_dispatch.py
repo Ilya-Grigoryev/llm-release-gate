@@ -258,3 +258,10 @@ def test_money_estimates_and_f():
     assert m["fixed_total"] == pytest.approx(2.0 + d.F_USD / 25)  # F's 01.12.
     assert m["f_left"][W1] == pytest.approx(5 * d.F_USD / 25)
     assert m["fixed"][W1] > 2.0 + d.F_USD / 25  # the drift job's forecast is in
+
+
+def test_may_start():
+    pair, chain = {"setting": "solo"}, {"setting": "chain"}
+    assert d.may_start(pair, 2, False) and not d.may_start(pair, 3, False)
+    assert not d.may_start(chain, 1, False) and d.may_start(chain, 0, False)
+    assert not d.may_start(pair, 1, True)
