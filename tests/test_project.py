@@ -225,6 +225,14 @@ def test_a_spend_limit_makes_the_runs_adaptive_and_k_c_follows_the_settings(tmp_
     assert replace(b, levels={"cases": {"x-*": "critical"}}).checks_block
 
 
+def test_a_spend_limit_needs_prices_but_no_mean(tmp_path):
+    [p] = load(
+        tmp_path,
+        "prices: p.yaml\nmax_spend_usd: 1\npipelines: {a: {config: c, golden: g}}\n",
+    ).pipelines.values()
+    assert (p.mean, p.max_spend_usd, p.prices) == ("betting", 1, "p.yaml")
+
+
 def test_a_spend_limit_refuses_an_alpha_at_which_no_check_can_block(tmp_path):
     text = "mean: betting\nprices: p.yaml\nmax_spend_usd: 2\nalpha: 0.0009\npipelines: {{a: {{config: c, golden: g{}}}}}\n"
     with pytest.raises(ValueError) as e:
