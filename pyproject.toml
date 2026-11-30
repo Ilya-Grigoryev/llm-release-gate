@@ -29,5 +29,5 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "study"]
 pythonpath = ["tests"]  # test helpers: replay_pipeline, scripted
