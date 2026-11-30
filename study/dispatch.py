@@ -38,17 +38,31 @@ from llm_release_gate.runner import read_records
 from llm_release_gate.trace import usage
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent / "data/runs/study"
-DRIFT = HERE.parent / "data/runs/drift"
-NOTES = HERE.parent.parent / "notes/runs"
-APPS = HERE.parent.parent / "apps"
-STOP, STATE, LOG, STATUS = (
-    ROOT / n for n in ("STOP", "state.json", "dispatch.log", "status.json")
-)
+
+
+def use_home(home: Path) -> None:
+    """HOME: the Bachelorarbeit folder with llm-release-gate/data/runs, notes/runs and apps."""
+    global ROOT, DRIFT, NOTES, APPS, STOP, STATE, LOG, STATUS, OTHER
+    ROOT, DRIFT = (home / "llm-release-gate/data/runs" / x for x in ("study", "drift"))
+    NOTES, APPS = home / "notes/runs", home / "apps"
+    STOP, STATE, LOG, STATUS, OTHER = (
+        ROOT / n
+        for n in ("STOP", "state.json", "dispatch.log", "status.json", "other-usd.json")
+    )
+
+
+use_home(HERE.parent.parent)
 OWNER = "Ilya-Grigoryev"
 REPOS = ("workbench-support", "receipt-intake", "telecom-support")
-AT_ONCE, POLL_S, LONG = 3, 60, timedelta(minutes=150)
-WEEK_LIMIT, TOTAL_LIMIT = 150.0, 301.0
+AT_ONCE, POLL_S, LONG, LATE = 3, 60, timedelta(minutes=150), timedelta(hours=3)
+WEEK_LIMIT, TOTAL_LIMIT, PERIOD_LIMIT = (
+    150.0,
+    301.0,
+    450.0,
+)  # Anthropic: a week, B-F, 14th-13th
+# Anthropic spend per period outside the drift job, the study and F (../experiments/README.md, 30.11.2026); the file
+# OTHER overrides it: {"2026-11-14": usd, ...}
+OTHER_USD = {"2026-11-14": 40.0}
 # USD a session (5 rounds, both sides) before its kind has run: the preregistration's cost table
 EST = {
     "solo": 0.79,
@@ -90,6 +104,13 @@ def at(day, slot: str) -> datetime:
 
 def monday(d: date) -> date:
     return d - timedelta(d.weekday())
+
+
+def period(d: date) -> date:
+    """First day of the Anthropic period (14th to 13th) that holds D."""
+    if d.day >= 14:
+        return d.replace(day=14)
+    return (d.replace(day=1) - timedelta(1)).replace(day=14)
 
 
 def slot_of(now: datetime) -> datetime:
@@ -203,15 +224,18 @@ def cuts(
     fixed: dict,
     f_left: dict,
     fixed_total: float,
+    before: dict | None = None,
     week_limit=WEEK_LIMIT,
     total_limit=TOTAL_LIMIT,
+    period_limit=PERIOD_LIMIT,
 ):
     """The registered cuts until the forecast fits ("Stop and cuts"): F's remaining pull requests, S12, E's simulated
     user pools; then a week's latest sessions move to the week in `next`; what still does not fit is held for the
-    author. A step is taken only if it lowers a forecast over its limit. REST: sessions not yet dispatched (`session`,
-    `time`, `week`, `cost`, `next`, `data`, `setting`, `change`); FIXED: per week what is paid or committed; F_LEFT: F's
-    estimate per week from today; FIXED_TOTAL: B-F paid or committed. Returns the actions (what, session, reason) and
-    the forecast per week and for B-F."""
+    author. A step is taken only if it lowers a forecast over its limit; a week counts as over when its Anthropic
+    period (14th to 13th) is. REST: sessions not yet dispatched (`session`, `time`, `week`, `cost`, `next`, `data`,
+    `setting`, `change`); FIXED: per week what is paid or committed; F_LEFT: F's estimate per week from today;
+    FIXED_TOTAL: B-F paid or committed; BEFORE: per period what was paid before FIXED's weeks, other work included.
+    Returns the actions (what, session, reason) and the forecast per week, per period and for B-F."""
     rest, f, acts = (
         sorted((dict(r) for r in rest), key=lambda r: r["time"]),
         dict(f_left),
@@ -223,25 +247,37 @@ def cuts(
         weeks.update(f)
         for r in rest:
             weeks[r["week"]] += r["cost"]
+        periods = Counter(before or {})
+        for w, v in weeks.items():
+            periods[period(w)] += v
         total = fixed_total + sum(f.values()) + sum(r["cost"] for r in rest)
-        return (
-            weeks,
-            total,
-            {w for w, v in weeks.items() if v > week_limit},
-            total > total_limit,
-        )
+        over = {
+            w
+            for w, v in weeks.items()
+            if v > week_limit or periods[period(w)] > period_limit
+        }
+        return weeks, periods, total, over, total > total_limit
 
     def why():
         return "; ".join(
-            [f"week of {w}: ${weeks[w]:.2f} > ${week_limit:.0f}" for w in sorted(over)]
+            [
+                f"week of {w}: ${weeks[w]:.2f} > ${week_limit:.0f}"
+                for w in sorted(over)
+                if weeks[w] > week_limit
+            ]
+            + [
+                f"period from {p}: ${v:.2f} > ${period_limit:.0f}"
+                for p, v in sorted(periods.items())
+                if v > period_limit
+            ]
             + ([f"B-F ${total:.2f} > ${total_limit:.0f}"] if too_much else [])
         )
 
-    weeks, total, over, too_much = sums()
+    weeks, periods, total, over, too_much = sums()
     if f and (too_much or over & {w for w, v in f.items() if v > 0}):
         acts.append(("cut", "F", f"F's remaining pull requests: {why()}"))
         f = {}
-        weeks, total, over, too_much = sums()
+        weeks, periods, total, over, too_much = sums()
     for name, hit in (
         ("S12", lambda r: r["change"] == "S12"),
         (
@@ -252,41 +288,41 @@ def cuts(
         if any(hit(r) and (too_much or r["week"] in over) for r in rest):
             acts += [("cut", r["session"], f"{name}: {why()}") for r in rest if hit(r)]
             rest = [r for r in rest if not hit(r)]
-            weeks, total, over, too_much = sums()
+            weeks, periods, total, over, too_much = sums()
     for w in sorted(over):
         for r in reversed([r for r in rest if r["week"] == w]):
-            if weeks[w] <= week_limit:
+            weeks, periods, total, over, too_much = sums()
+            if w not in over:
                 break
-            reason = f"week of {w}: ${weeks[w]:.2f} > ${week_limit:.0f}"
-            if r["next"] and weeks[r["next"]] + r["cost"] <= week_limit:
-                acts.append(("move", r["session"], reason))
-                weeks[w] -= r["cost"]
-                weeks[r["next"]] += r["cost"]
-                r["week"], r["next"] = r["next"], None
+            n, p = r["next"], period(w)
+            if (
+                n
+                and weeks[w] > week_limit
+                and periods[p] <= period_limit
+                and weeks[n] + r["cost"] <= week_limit
+                and periods[period(n)] + r["cost"] * (period(n) != p) <= period_limit
+            ):
+                acts.append(("move", r["session"], why()))
+                r["week"], r["next"] = n, None
             else:
                 acts.append(
                     (
                         "hold",
                         r["session"],
-                        f"{reason}, nothing left to cut: the author decides",
+                        f"{why()}; nothing left to cut: the author decides",
                     )
                 )
-                weeks[w] -= r["cost"]
                 rest.remove(r)
-    weeks, total, over, too_much = sums()
+    weeks, periods, total, over, too_much = sums()
     for r in reversed(list(rest)):
         if total <= total_limit:
             break
         acts.append(
-            (
-                "hold",
-                r["session"],
-                f"B-F ${total:.2f} > ${total_limit:.0f}, nothing left to cut: the author decides",
-            )
+            ("hold", r["session"], f"{why()}; nothing left to cut: the author decides")
         )
         rest.remove(r)
-        weeks, total, over, too_much = sums()
-    return acts, dict(weeks), total
+        weeks, periods, total, over, too_much = sums()
+    return acts, dict(weeks), dict(periods), total
 
 
 def may_start(e: dict, running: int, chain: bool) -> bool:
@@ -339,8 +375,9 @@ def state_of(e: dict, run, st: dict) -> str:
     return "dropped" if o["drop"] else "kept"
 
 
-def money(plan: list, states: dict, st: dict, today: date) -> dict:
-    """Inputs of `cuts`: what is paid or committed per week from this week on, F's estimate left, the open sessions."""
+def money(plan: list, states: dict, st: dict, today: date, other: dict) -> dict:
+    """Inputs of `cuts`: what is paid or committed per week from this week on and per period before it (OTHER: other
+    Anthropic spend per period), F's estimate left, the open sessions."""
     week0, fixed, total, spent = monday(today), Counter(), 0.0, defaultdict(Counter)
     for r in st["runs"].values():
         fixed[date.fromisoformat(r["week"])] += r["cost"]
@@ -398,9 +435,13 @@ def money(plan: list, states: dict, st: dict, today: date) -> dict:
             total += F_USD / len(F_DAYS)
         elif not st["f_cut"]:
             f_left[monday(d)] += F_USD / len(F_DAYS)
+    before = Counter({date.fromisoformat(k): v for k, v in other.items()})
+    for w, v in fixed.items():
+        before[period(w)] += v * (w < week0)
     return {
         "rest": rest,
         "fixed": {w: v for w, v in fixed.items() if w >= week0},
+        "before": dict(before),
         "f_left": dict(f_left),
         "fixed_total": total,
         "spent": spent,
@@ -768,10 +809,12 @@ class Slot:
     # 4. money
 
     def money(self, plan: list, apply: bool) -> dict:
-        m = money(
-            plan, {e["session"]: e["state"] for e in plan}, self.st, self.slot.date()
+        other = json.loads(OTHER.read_text()) if OTHER.is_file() else OTHER_USD
+        states = {e["session"]: e["state"] for e in plan}
+        m = money(plan, states, self.st, self.slot.date(), other)
+        acts, weeks, periods, total = cuts(
+            m["rest"], m["fixed"], m["f_left"], m["fixed_total"], m["before"]
         )
-        acts, weeks, total = cuts(m["rest"], m["fixed"], m["f_left"], m["fixed_total"])
         by = {e["session"]: e for e in plan}
         for what, s, reason in acts:
             self.log(
@@ -794,7 +837,7 @@ class Slot:
                 self.queue(by[s], plan, f"moved: {reason}")
         if apply and acts:
             self.states(plan)
-        return {"weeks": weeks, "total": total, "acts": acts, **m}
+        return {"weeks": weeks, "periods": periods, "total": total, "acts": acts, **m}
 
     # 5. dispatch
 
@@ -1024,6 +1067,11 @@ class Slot:
             "stop": STOP.read_text().strip() if STOP.is_file() else None,
             "sessions": {k: dict(v) for k, v in sorted(per.items())},
             "weeks": weeks,
+            "periods": {
+                f"{k}": {"forecast": round(v, 2), "limit": PERIOD_LIMIT}
+                for k, v in sorted(m["periods"].items())
+                if period(schedule.WEEK1[0]) <= k <= period(schedule.BUFFER["E"][-1])
+            },
             "b_to_f": {
                 "spent_study": round(
                     sum(r["cost"] for r in self.st["runs"].values()), 2
@@ -1068,7 +1116,13 @@ class Slot:
                     f"  {w}: ${v:7.2f}   paid study ${m['spent'][w]['study']:.2f}, drift ${m['spent'][w]['drift']:.2f}"
                 )
         print(
-            f"B-F: ${m['total']:.2f} of ${TOTAL_LIMIT:.0f}; cuts: {m['acts'] or 'none'}"
+            "periods (Anthropic, limit $450): "
+            + ", ".join(
+                f"from {k}: ${v:.2f}"
+                for k, v in sorted(m["periods"].items())
+                if period(schedule.WEEK1[0]) <= k <= period(schedule.BUFFER["E"][-1])
+            )
+            + f"\nB-F: ${m['total']:.2f} of ${TOTAL_LIMIT:.0f}; cuts: {m['acts'] or 'none'}"
         )
         print(
             "estimate per session: "
