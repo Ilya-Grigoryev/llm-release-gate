@@ -1,7 +1,9 @@
 # Main pre-registration
 
 **Status.** Registered 24.11.2026; choices marked `[proposed]` and the budget await the author's confirmation; revisions
-before the first pool session (01.12.2026) are dated commits made before any data B–F exists.
+before the first pool session (01.12.2026) are dated commits made before any data B–F exists. Revised 30.11.2026: the
+first session is 02.12.2026 07:00 UTC, not 01.12.; the schedule is committed as `study/schedule.csv`; S16 is not
+scheduled until approved.
 
 Registered before any pool of data sets B–F is recorded and before any score of the drift job is opened. Data set A,
 Experiment 1 and the drift-job part of Experiment 2 are registered in `drift-job.md`; this document adds the rules and
