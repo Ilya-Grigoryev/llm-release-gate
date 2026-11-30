@@ -84,7 +84,7 @@ export default function HowItDecides4() {
         </output>
         <p aria-live="polite" className="ml-auto inline-flex items-center gap-2 font-bold" style={{ color: INK[d.outcome] }}>
           <LampDot lamp={LAMP[d.outcome]} />
-          {d.half === null ? `${d.outcome} (naive rule)` : d.outcome}
+          {d.outcome}
         </p>
       </div>
 

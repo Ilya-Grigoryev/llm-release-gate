@@ -14,12 +14,12 @@ describe("the planned rule, simulated", () => {
     expect(halves(10, 4)).toBeCloseTo(halves(10, 1) / 2, 0);
   });
 
-  it("blocks the breaking change on 40 cases from a few runs, and lets the naive rule decide one run", () => {
+  it("blocks the breaking change on 40 cases from a few runs, and decides nothing from one run", () => {
     expect(simulate({ k: 5, breaking: true, copies: 4, seed: 3 }).outcome).toBe("block");
-    const one = simulate({ k: 1, breaking: false, copies: 1, seed: 3 });
+    const one = simulate({ k: 1, breaking: true, copies: 4, seed: 3 });
     expect(one.half).toBeNull();
-    expect(["pass", "block"]).toContain(one.outcome);
-    expect(one.runs).toBe(20);
+    expect(one.outcome).toBe("not sure yet");
+    expect(one.runs).toBe(80);
   });
 
   it("is the same for the same seed", () => {

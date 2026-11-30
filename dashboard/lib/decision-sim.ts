@@ -32,8 +32,8 @@ function runs(p: number, k: number, next: () => number): { mean: number; varianc
 
 /**
  * One decision. `breaking` turns the two always-passing cases into always-failing ones (−20 points on 10 cases);
- * `copies` repeats the ten cases (4 → 40 cases); `delta` in points. With k = 1 there is no interval and the naive rule
- * decides.
+ * `copies` repeats the ten cases (4 → 40 cases); `delta` in points. One run gives no interval, so no decision: the gate's
+ * rule also looks first after run 2.
  */
 export function simulate({ k, breaking, copies, seed, delta = 5 }: { k: number; breaking: boolean; copies: number; seed: number; delta?: number }): Draw {
   const next = random(seed);
@@ -48,7 +48,7 @@ export function simulate({ k, breaking, copies, seed, delta = 5 }: { k: number; 
   const n = base.length;
   const points = (100 * diff) / n;
   const runsTotal = 2 * k * n;
-  if (k === 1) return { diff: points, half: null, outcome: points < -delta ? "block" : "pass", runs: runsTotal };
+  if (k === 1) return { diff: points, half: null, outcome: "not sure yet", runs: runsTotal };
   const half = (100 * 1.96 * Math.sqrt(variance)) / n;
   const outcome: Outcome = points - half > -delta ? "pass" : points + half < -delta ? "block" : "not sure yet";
   return { diff: points, half, outcome, runs: runsTotal };

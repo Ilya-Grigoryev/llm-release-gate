@@ -67,6 +67,13 @@ describe("parseArtifact", () => {
     });
   });
 
+  it("reads a verdict of the former naive rule, as old pull requests keep it", () => {
+    const naive = { ...verdict, limit_pp: 5, rule: "naive rule: block if the mean drops by more than 5 points", threshold_pp: 5, relative: false, mean: null, runs_per_case: { base: 1, candidate: 1 } };
+    const p = parseArtifact(zipSync({ "verdict.json": strToU8(JSON.stringify(naive)) }));
+    expect([p.verdict?.mean, p.verdict?.limit_pp, p.verdict?.rule]).toEqual([null, 5, naive.rule]);
+    expect(summarize(p)).toMatchObject({ outcome: "quality fail", diff_pp: -50, cost: 0.03 });
+  });
+
   it("summarizes a version the request did not change", () => {
     const verdict = { outcome: "unchanged", exit_code: 0, base_mean: null, candidate_mean: null, diff_pp: null, base_config: "a", candidate_config: "a" };
     const p = parseArtifact(zipSync({ "verdict.json": strToU8(JSON.stringify(verdict)) }));
