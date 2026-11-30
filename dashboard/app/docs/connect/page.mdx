@@ -250,7 +250,7 @@ pipelines:
   support:
     config: configs/support.yaml   # a Node program, a dialog with a simulated customer
     golden: golden/support
-delta: 5                           # block when the mean score drops by more than 5 points
+delta: 5                           # the loss you accept, in points
 prices: prices.yaml
 budgets:
   cost_per_run_usd: 0.01

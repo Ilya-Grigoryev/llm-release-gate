@@ -492,7 +492,11 @@ If the target branch is not a uv project yet, the comment reads "The target bran
 After you merge, later requests are compared with the target branch's version. One that changes only documentation or
 other files that do not count gets `unchanged` and calls no model
 ([When nothing runs](/docs/how-it-works#when-nothing-runs) has the exceptions). A request from a fork gets no secrets and fails as
-`not checked`. The job only advises until you make `release-gate` a required status check.
+`not checked`.
+
+**With one case, expect `inconclusive`** (exit 11, a red job) on harmless requests: a pass needs about 96 runs of each
+version. Plan on 20 to 30 cases; when nothing changed, 20 pass at 5 runs (the default `k`) and 30 at 4. The job only
+advises until you make `release-gate` a required status check.
 
 ## What each outcome means
 
@@ -502,9 +506,9 @@ each outcome and what to do next.
 
 ## Next steps
 
-- **Write more cases.** One case sees only its own input ([Write tests](/docs/write-tests)), and with one case a pass
-  needs about 96 runs of each version even when nothing changed; with 30 cases, the default 5 are enough. A request that edits the
-  test set gets `set changed`: a maintainer reviews the cases and merges over the check.
+- **Write more cases.** One case sees only its own input ([Write tests](/docs/write-tests)), and the fewer the cases,
+  the more runs a pass needs: 96 for one case, 5 for 20. A request that edits the test set gets `set changed`: a
+  maintainer reviews the cases and merges over the check.
 - **Add prices and budgets** to see what a decision cost and to block a candidate that is too expensive or too slow
   ([How it decides](/docs/how-it-decides#budgets-cost-and-latency)).
 - **Gate more than one pipeline** ([Connect your app](/docs/connect)).

@@ -172,7 +172,7 @@ A check compares against its own `value` or against the case's expected value at
      support:                        # names the comment and the artifact
        config: configs/support.yaml  # the version
        golden: golden/solo           # its test set
-   delta: 5                          # block when the mean score drops by more than 5 points
+   delta: 5                          # the loss you accept, in points
    ```
 4. Add the gate to the pull request workflow; put the provider's key in the repository's secrets:
    ```yaml

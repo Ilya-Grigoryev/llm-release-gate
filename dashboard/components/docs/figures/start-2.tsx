@@ -5,7 +5,7 @@ const COMMENT = `
 \`invoice\` · **Release gate: 🆕 no base version**
 
 The target branch has no version of this pipeline yet, so there is nothing to compare with.
-The candidate scores 1.000 on 1 cases (5 runs of each) · config a7fbf796 · set a5ccf81e
+The candidate scores 1.000 on 1 case (5 runs of each) · config a7fbf796 · set a5ccf81e
 
 [Job log](https://github.com/OWNER/REPO/actions/runs/RUN_ID)
 `;
