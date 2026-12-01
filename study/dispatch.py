@@ -7,7 +7,7 @@
 3. check finished sessions blind: a session with no usable record, fewer than 4 of 5 rounds kept, a config_hash other
    than its tag's, or other models for one requested name is dropped and recorded once more at the end of its window;
 4. forecast the money per calendar week (study, drift job, F's estimate), per Anthropic period and for B-F; over
-   $185 a week, $450 a period or $440 in all, apply the registered cuts;
+   $185 a week, $450 a period or $445 in all, apply the registered cuts;
 5. dispatch the slot's sessions back to back, at most 3 study runs at once and a chain (D) alone, and wait for them;
    stop on a provider credit or configuration error, a GitHub billing error or 3 failed sessions in a row;
 6. log to dispatch.log and write status.json.
@@ -66,8 +66,9 @@ OWNER = "Ilya-Grigoryev"
 REPOS = ("workbench-support", "receipt-intake", "telecom-support")
 AT_ONCE, POLL_S, LONG, LATE = 3, 60, timedelta(minutes=150), timedelta(hours=3)
 # Anthropic limits: a calendar week, B-F, a period (14th-13th); the author approved B-F up to about $430 and up to about
-# $180 a week on 01.12.2026, after the simulated-user smoke; a small margin on top
-WEEK_LIMIT, TOTAL_LIMIT, PERIOD_LIMIT = 185.0, 440.0, 450.0
+# $180 a week on 01.12.2026, after the simulated-user smoke; a small margin on top. B-F raised to $445 the same day,
+# after two calls on the scan were measured
+WEEK_LIMIT, TOTAL_LIMIT, PERIOD_LIMIT = 185.0, 445.0, 450.0
 # Anthropic spend per period outside the drift job, the study and F (../experiments/README.md, 30.11.2026); the file
 # OTHER overrides it: {"2026-11-14": usd, ...}
 OTHER_USD = {"2026-11-14": 40.0}
