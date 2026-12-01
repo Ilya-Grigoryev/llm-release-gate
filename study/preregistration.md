@@ -3,7 +3,9 @@
 **Status.** Registered 24.11.2026; choices marked `[proposed]` and the budget await the author's confirmation; revisions
 before the first pool session (01.12.2026) are dated commits made before any data B–F exists. Revised 30.11.2026: the
 first session is 02.12.2026 07:00 UTC, not 01.12.; the schedule is committed as `study/schedule.csv`; S16 is not
-scheduled until approved.
+scheduled until approved. Budget confirmed 01.12.2026: B–F ≈ $430 (the simulated-user setting measured at ≈ $0.88 a
+round in a smoke run against ≈ $0.23 in the table; the table's other rows hold), weeks up to ≈ $180; nothing else
+changes.
 
 Registered before any pool of data sets B–F is recorded and before any score of the drift job is opened. Data set A,
 Experiment 1 and the drift-job part of Experiment 2 are registered in `drift-job.md`; this document adds the rules and
