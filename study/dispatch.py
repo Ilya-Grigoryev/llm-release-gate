@@ -1020,8 +1020,11 @@ class Slot:
                         "study/steps-base not on origin by 06.12.: the setting is dropped (a deviation)"
                     )
             self.states(plan)
+        now = slot_of(
+            datetime.now(UTC)
+        )  # a dry run of a later slot leaves the slots before it to come
         for e in sorted(plan, key=lambda e: e["time"]):
-            if e["state"] == "planned" and e["time"] < self.slot:
+            if e["state"] == "planned" and e["time"] < min(self.slot, now):
                 self.queue(e, plan, "missed its slot")
         m = self.money(plan, apply=True)
         due = sorted(
