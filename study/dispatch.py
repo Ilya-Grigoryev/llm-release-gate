@@ -6,8 +6,8 @@
    (smoke-* sessions under study/smoke/) and mirror both to ../notes/runs/;
 3. check finished sessions blind: a session with no usable record, fewer than 4 of 5 rounds kept, a config_hash other
    than its tag's, or other models for one requested name is dropped and recorded once more at the end of its window;
-4. forecast the money per calendar week (study, drift job, F's estimate) and for B-F; over $150 a week or $301 in all,
-   apply the registered cuts;
+4. forecast the money per calendar week (study, drift job, F's estimate), per Anthropic period and for B-F; over
+   $185 a week, $450 a period or $440 in all, apply the registered cuts;
 5. dispatch the slot's sessions back to back, at most 3 study runs at once and a chain (D) alone, and wait for them;
    stop on a provider credit or configuration error, a GitHub billing error or 3 failed sessions in a row;
 6. log to dispatch.log and write status.json.
@@ -65,20 +65,21 @@ use_home(HERE.parent.parent)
 OWNER = "Ilya-Grigoryev"
 REPOS = ("workbench-support", "receipt-intake", "telecom-support")
 AT_ONCE, POLL_S, LONG, LATE = 3, 60, timedelta(minutes=150), timedelta(hours=3)
-WEEK_LIMIT, TOTAL_LIMIT, PERIOD_LIMIT = (
-    150.0,
-    301.0,
-    450.0,
-)  # Anthropic: a week, B-F, 14th-13th
+# Anthropic limits: a calendar week, B-F, a period (14th-13th); the author approved B-F up to about $430 and up to about
+# $180 a week on 01.12.2026, after the simulated-user smoke; a small margin on top
+WEEK_LIMIT, TOTAL_LIMIT, PERIOD_LIMIT = 185.0, 440.0, 450.0
 # Anthropic spend per period outside the drift job, the study and F (../experiments/README.md, 30.11.2026); the file
 # OTHER overrides it: {"2026-11-14": usd, ...}
 OTHER_USD = {"2026-11-14": 40.0}
-# USD a session (5 rounds, both sides) before its kind has run: the preregistration's cost table
+# USD a session (5 rounds, both sides) before its kind has run: the preregistration's cost table, except where a smoke
+# session of 30.11.2026 (one round, tokens x prices.yaml) differed: simulated user $0.8826 a round (smoke-wb-chat-1,
+# run 46499466332; table $0.23), two calls $0.0336 (smoke-steps-1, run 46493754737; table to measure). The other kinds'
+# smokes matched the table within 3 %.
 EST = {
     "solo": 0.79,
-    "chat": 1.15,
+    "chat": 5 * 0.8826,
     "rc1": 0.105,
-    "rc2": 2.50 / 24,
+    "rc2": 5 * 0.0336,
     "tel": 2.78,
     "chain": 9.50 / 4,
     "solo-sonnet": 27.00 / 4,
@@ -1205,14 +1206,16 @@ class Slot:
                 f"  {e['order']:>2} {e['session']:<16} {e['repo']:<18} {refs}"
                 + (f"   MISSING {', '.join(miss)}" if miss else "")
             )
-        print("\nforecast per calendar week (study + drift job + F), limit $150:")
+        print(
+            f"\nforecast per calendar week (study + drift job + F), limit ${WEEK_LIMIT:.0f}:"
+        )
         for w, v in sorted(m["weeks"].items()):
             if w <= monday(schedule.BUFFER["E"][-1]):
                 print(
                     f"  {w}: ${v:7.2f}   paid study ${m['spent'][w]['study']:.2f}, drift ${m['spent'][w]['drift']:.2f}"
                 )
         print(
-            "periods (Anthropic, limit $450): "
+            f"periods (Anthropic, limit ${PERIOD_LIMIT:.0f}): "
             + ", ".join(
                 f"from {k}: ${v:.2f}"
                 for k, v in sorted(m["periods"].items())

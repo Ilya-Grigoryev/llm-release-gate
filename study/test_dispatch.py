@@ -8,6 +8,10 @@ import pytest
 W1, W2, W3 = date(2026, 11, 30), date(2026, 12, 7), date(2026, 12, 14)
 
 
+def cuts(*a):  # the limits these cases were written for
+    return d.cuts(*a, week_limit=150, total_limit=301, period_limit=450)
+
+
 def rec(
     case,
     rep,
@@ -141,13 +145,13 @@ def row(session, week, cost, data="B", setting="solo", change="S01", nxt=None, d
 
 
 def test_cuts_none_when_it_fits():
-    acts, weeks, _, total = d.cuts([row("a", W1, 10)], {W1: 100}, {W1: 5}, 50)
+    acts, weeks, _, total = cuts([row("a", W1, 10)], {W1: 100}, {W1: 5}, 50)
     assert acts == [] and weeks[W1] == 115 and total == 65
 
 
 def test_cuts_f_first_then_s12():
     rest = [row("s12", W1, 20, change="S12"), row("a", W1, 10)]
-    acts, weeks, *_ = d.cuts(rest, {W1: 122}, {W1: 5, W2: 6}, 0)
+    acts, weeks, *_ = cuts(rest, {W1: 122}, {W1: 5, W2: 6}, 0)
     assert (
         acts[0][:2] == ("cut", "F") and acts[1][:2] == ("cut", "s12") and len(acts) == 2
     )
@@ -156,24 +160,24 @@ def test_cuts_f_first_then_s12():
 
 def test_e_chat_only_when_it_helps():
     rest = [row("e", W3, 20, data="E", setting="chat"), row("a", W1, 40, nxt=W2)]
-    acts, weeks, *_ = d.cuts(rest, {W1: 120, W2: 50, W3: 50}, {}, 0)
+    acts, weeks, *_ = cuts(rest, {W1: 120, W2: 50, W3: 50}, {}, 0)
     assert ("move", "a") == acts[0][:2] and len(acts) == 1 and weeks[W2] == 90
-    acts, *_ = d.cuts(rest, {W1: 100, W3: 140}, {}, 0)
+    acts, *_ = cuts(rest, {W1: 100, W3: 140}, {}, 0)
     assert [a[:2] for a in acts] == [("cut", "e")]
 
 
 def test_move_latest_first_then_hold():
     rest = [row("a", W1, 20, nxt=W2), row("b", W1, 20, nxt=W2, day=1), row("c", W2, 20)]
-    acts, weeks, *_ = d.cuts(rest, {W1: 125, W2: 100}, {}, 0)
+    acts, weeks, *_ = cuts(rest, {W1: 125, W2: 100}, {}, 0)
     assert [a[:2] for a in acts] == [("move", "b")] and (weeks[W1], weeks[W2]) == (
         145,
         140,
     )
-    acts, weeks, *_ = d.cuts(
+    acts, weeks, *_ = cuts(
         rest, {W1: 135, W2: 115}, {}, 0
     )  # week 2 cannot take one: hold until week 1 fits
     assert [a[:2] for a in acts] == [("hold", "b"), ("hold", "a")] and weeks[W1] == 135
-    acts, *_ = d.cuts([row("x", W2, 20), row("y", W2, 20, day=1)], {W2: 120}, {}, 0)
+    acts, *_ = cuts([row("x", W2, 20), row("y", W2, 20, day=1)], {W2: 120}, {}, 0)
     assert [a[:2] for a in acts] == [
         ("hold", "y")
     ]  # week 2 has no next week in its window
@@ -181,7 +185,7 @@ def test_move_latest_first_then_hold():
 
 def test_total_over_holds_the_latest():
     rest = [row("a", W1, 30), row("b", W2, 30), row("c", W3, 30)]
-    acts, _, _, total = d.cuts(rest, {}, {}, 230)
+    acts, _, _, total = cuts(rest, {}, {}, 230)
     assert [a[:2] for a in acts] == [("hold", "c")] and total == 290
 
 
@@ -286,13 +290,13 @@ def test_period():
 def test_period_over_cuts_and_holds_but_does_not_move():
     p1 = date(2026, 11, 14)
     rest = [row("s12", W2, 20, change="S12"), row("a", W1, 30, nxt=W2)]
-    acts, _, periods, _ = d.cuts(rest, {W1: 100, W2: 100}, {}, 0, {p1: 230})
+    acts, _, periods, _ = cuts(rest, {W1: 100, W2: 100}, {}, 0, {p1: 230})
     assert [a[:2] for a in acts] == [
         ("cut", "s12"),
         ("hold", "a"),
     ]  # a move within the period does not help
     assert periods[p1] == 430 and "period from 2026-11-14" in acts[0][2]
-    acts, _, periods, _ = d.cuts(rest, {W1: 100, W2: 100}, {}, 0, {p1: 180})
+    acts, _, periods, _ = cuts(rest, {W1: 100, W2: 100}, {}, 0, {p1: 180})
     assert acts == [] and periods[p1] == 430
 
 
