@@ -568,7 +568,6 @@ the first two.
 ## Threats known in advance
 
 - One model family and provider; three applications; one case set per setting.
-- The two receipt settings differ in input (scan, OCR text) as well as in the number of calls.
 - Few changes worse than δ per setting and few disjoint decisions per change: the bound on false passes can be refuted on
   real changes but not confirmed; Experiment 8 carries that check.
 - In B–E a decision of more than 5 rounds spans two sessions, while the gate buys all rounds of a decision in one job.
