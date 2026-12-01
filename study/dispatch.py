@@ -72,14 +72,14 @@ WEEK_LIMIT, TOTAL_LIMIT, PERIOD_LIMIT = 185.0, 440.0, 450.0
 # OTHER overrides it: {"2026-11-14": usd, ...}
 OTHER_USD = {"2026-11-14": 40.0}
 # USD a session (5 rounds, both sides) before its kind has run: the preregistration's cost table, except where a smoke
-# session of 30.11.2026 (one round, tokens x prices.yaml) differed: simulated user $0.8826 a round (smoke-wb-chat-1,
-# run 46499466332; table $0.23), two calls $0.0336 (smoke-steps-1, run 46493754737; table to measure). The other kinds'
-# smokes matched the table within 3 %.
+# session (one round, tokens x prices.yaml) differed: simulated user $0.8826 a round (smoke-wb-chat-1, 30.11.2026, run
+# 46499466332; table $0.23), two calls on the scan $0.0499 (smoke-steps-img-1, 01.12.2026, run 46671977502). The other
+# kinds' smokes matched the table within 3 %.
 EST = {
     "solo": 0.79,
     "chat": 5 * 0.8826,
     "rc1": 0.105,
-    "rc2": 5 * 0.0336,
+    "rc2": 5 * 0.0499,
     "tel": 2.78,
     "chain": 9.50 / 4,
     "solo-sonnet": 27.00 / 4,
