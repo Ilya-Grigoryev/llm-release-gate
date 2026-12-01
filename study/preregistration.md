@@ -7,7 +7,8 @@ scheduled until approved. Budget confirmed 01.12.2026: B–F ≈ $430 (the simul
 round in a smoke run against ≈ $0.23 in the table; the table's other rows hold), weeks up to ≈ $180; nothing else
 changes. Revised 01.12.2026: receipts with two calls read the scan in both calls (the supervisor's point: otherwise
 one against two calls also changes the input); tags `study/steps-base` and `study/Q01`–`Q05` rebuilt; the old commits
-(`5826283`, `25a2628`, `073b097`, `a528d47`, `1afe6b1`, `ad7f9bb`) read the OCR text and served a smoke run only.
+(`5826283`, `25a2628`, `073b097`, `a528d47`, `1afe6b1`, `ad7f9bb`) read the OCR text and served a smoke run only. A
+smoke run of the new tags measured a round of two calls at $0.050 (cost table).
 
 Registered before any pool of data sets B–F is recorded and before any score of the drift job is opened. Data set A,
 Experiment 1 and the drift-job part of Experiment 2 are registered in `drift-job.md`; this document adds the rules and
@@ -538,7 +539,8 @@ demo pull request runs of 15.11.2026.
 ## Cost of recording B–F
 
 Round costs (both versions) on Haiku 5.5 from `drift-job.md`: support alone $0.158, receipts $0.021, telecom $0.556;
-simulated user ≈ $0.23 [to measure; each $0.01 more adds ≈ $1.60 to B, ≈ $0.80 to each of its two weeks, and ≈ $0.80
+receipts with two calls $0.050 (one round, smoke run of 01.12.2026); simulated user ≈ $0.23 [to measure; each $0.01
+more adds ≈ $1.60 to B, ≈ $0.80 to each of its two weeks, and ≈ $0.80
 to E]. Old sides on other models: ≈ $1.27 per Sonnet 5.5 support run (workbench PR #16, 03.11.), ≈ $0.18 per Sonnet 5.5
 receipt run (receipt PR #12). New side of S16: ≈ $0.79 per Haiku 4.5 support run [to measure; ten times the token price
 of Haiku 5.5]. Pools: 20 rounds.
@@ -549,16 +551,16 @@ of Haiku 5.5]. Pools: 20 rounds.
 | B | Support alone, S12 (old side on Sonnet 5.5) | 1 | 20 | ≈ $27.00 |
 | B | Simulated user | 7 + A/A | 160 | ≈ $36.80 |
 | B | Receipts, one call | 8 + A/A; R09 (old side on Sonnet 5.5) | 180; 20 | ≈ $7.60 |
-| B | Receipts, two calls | 5 + A/A | 120 | ≈ $4.80 (≈ 2× one call, ≈ $0.04 a round [to measure]) |
+| B | Receipts, two calls | 5 + A/A | 120 | ≈ $6.00 |
 | B | Telecom | 4 | 80 | $44.50 |
 | C | Support alone | 4 × 20 more | 80 | $12.60 |
 | D | Support alone | 6 versions × 20 runs | 60 | $9.50 |
 | E | Support alone | 6 + A/A | 140 | $22.10 |
 | E | Simulated user | 3 + A/A | 80 | ≈ $18.40 |
-| E | Receipts | 4 + A/A; 2 + A/A | 100; 60 | ≈ $4.50 (two calls ≈ $0.04 a round [to measure]) |
+| E | Receipts | 4 + A/A; 2 + A/A | 100; 60 | ≈ $5.10 |
 | E | Telecom | 2 | 40 | $22.20 |
 | F | Support alone, receipts | 25 + 25 pull requests | ≥ 5 each | ≈ $22.40 (at most ≈ $47) |
-| | **B–F** | | | **≈ $280 (at most ≈ $304)** |
+| | **B–F** | | | **≈ $282 (at most ≈ $306)** |
 | B | S16, if approved (new side on Haiku 4.5) | 1 | 20 | ≈ $17.40 [to measure] |
 
 The drift job (A, ≈ $148, about $25 a week) runs over the same weeks. With the split above (F about $6 a week), the
