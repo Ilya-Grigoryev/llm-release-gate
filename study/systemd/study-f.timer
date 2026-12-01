@@ -1,0 +1,10 @@
+[Unit]
+Description=Study F pull requests at 16:00 UTC, between the study slots and the drift jobs
+
+[Timer]
+OnCalendar=*-*-* 16:00:00 UTC
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
