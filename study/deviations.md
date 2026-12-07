@@ -21,3 +21,13 @@ Each entry: date, which pre-registration, what changed, why, and whether data ha
   before (24.11.) and nothing was changed after it. `drift-status.py` and `dispatch.py` read `meta.json` only for the
   pair names and never print exit codes; nobody opens it by hand.
 - **Data looked at.** That one exit code.
+
+## 07.12.2026 · drift-job.md, preregistration.md · jobs move to Ubicloud runners
+
+- **What.** From 07.12. about 12:48 UTC, `ci.yml`, `drift.yml` and `study.yml` of workbench-support, receipt-intake and
+  telecom-support run on `ubicloud-standard-2` instead of `ubuntu-latest` (commits `8ba886e`, `74ebef1`, `79e6929`;
+  only `runs-on` changed). The private repositories would have run out of GitHub minutes in December.
+- **Consequence.** Same image family (`ubuntu-24.04`, Ubicloud's build of GitHub's runner images), 2 vCPU. Code, gate,
+  model, cases and schedule are unchanged; cost and scores do not depend on the runner. Job duration may shift;
+  `meta.json` records the runner name and image of every job, so jobs before and after the switch can be told apart.
+- **Data looked at.** None: run status and setup logs of three `ci` test jobs only.
