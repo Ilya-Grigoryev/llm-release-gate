@@ -1,6 +1,6 @@
 """One command from recorded runs to every registered table and figure (study/analysis/README.md).
 
-  uv run python study/analyze.py --out data/analysis/RUN [--blind] [--only validate,2,3,4,5,6,7,8,10,drift]
+  uv run python study/analyze.py --out data/analysis/RUN [--blind] [--only validate,2,3,4,5,6,7,8,drift | 10]
       [--orderings 1000] [--boot 2000] [--synthetic 1.0] [--workers 2] [--main RESULTS.json]
 
 --main: results.json of the committed main analysis, for Experiment 10 run on its own (--only 10).
@@ -87,7 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apps", type=Path, default=HERE.parent / "apps")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--blind", action="store_true")
-    ap.add_argument("--only", default="validate,2,3,4,5,6,7,8,10,drift")
+    ap.add_argument(
+        "--only", default="validate,2,3,4,5,6,7,8,drift"
+    )  # Experiment 10 only on request, once: --only 10 --main RESULTS.json
     ap.add_argument("--orderings", type=int, default=simulate.ORDERINGS)
     ap.add_argument("--boot", type=int, default=2000)
     ap.add_argument(

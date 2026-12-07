@@ -6,6 +6,7 @@ import json
 import math
 import random
 import statistics
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -268,16 +269,22 @@ def _reml(df, y: str, with_day: bool) -> dict:
         else {"side": "0 + C(side)"}
     )
     fixed = f"{y} ~ C(tod)" if df["tod"].nunique() > 1 else f"{y} ~ 1"
-    try:
-        m = smf.mixedlm(
-            fixed,
-            df,
-            groups=df["day" if with_day else "job"],
-            vc_formula=vc,
-            re_formula="1",
-        ).fit(reml=True)
-    except (ValueError, np.linalg.LinAlgError) as e:  # a singular fit is reported
-        return {"error": str(e)[:200]}
+    # statsmodels' warnings carry numbers fitted on the data: they are caught here and only counted, never printed
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            m = smf.mixedlm(
+                fixed,
+                df,
+                groups=df["day" if with_day else "job"],
+                vc_formula=vc,
+                re_formula="1",
+            ).fit(reml=True)
+        except (
+            ValueError,
+            np.linalg.LinAlgError,
+        ):  # a singular fit is reported, its message is not
+            return {"error": "the fit failed", "warnings": len(caught)}
     parts = {("day" if with_day else "job"): float(m.cov_re.iloc[0, 0])}
     for name, v in zip(m.model.exog_vc.names, m.vcomp, strict=True):
         parts[name] = float(v)
@@ -291,6 +298,7 @@ def _reml(df, y: str, with_day: bool) -> dict:
         "rho_S": rho_s,
         "ess": 5 / (1 + 4 * rho_s),
         "converged": bool(m.converged),
+        "warnings": len(caught),
     }
 
 
@@ -675,7 +683,7 @@ def experiment_9(
     ):  # S05 (support agent), its 14:23 jobs
         out["s05_false_pass"] = {
             n: statistics.fmean(d[n].outcome == "pass" for d in on_change)
-            for n in ("AgentiCI", "FS", "RC", "PH")
+            for n in on_change[0]
         }
     elif describe_change and on_change:  # R03 (receipts, harmless): described
         out["change_pair_worst_jobs"] = {

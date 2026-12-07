@@ -51,13 +51,14 @@ class Change:
 
     @property
     def size(self) -> float:
-        return -100 * self.effect
+        """The size of the break in points, rounded so that a size of exactly 5 is 5: classes and bins read it alike."""
+        return round(-100 * self.effect, 9)
 
     def worse(self, delta: float = DELTA) -> bool:
-        return self.effect <= -delta + 1e-12
+        return self.size >= round(100 * delta, 9)
 
     def clearly_harmless(self, delta: float = DELTA) -> bool:
-        return self.effect >= -delta / 2
+        return self.size <= round(50 * delta, 9)
 
 
 @dataclass
@@ -935,7 +936,7 @@ def chain(
             return seqs[a, b]
 
         for mode in ("predecessor", "both"):
-            last = versions[0]
+            last = versions[0]  # the last version merged
             for prev, cur in itertools.pairwise(versions):
                 ok = _pass(seq(prev, cur), st, delta)
                 if ok and mode == "both":
@@ -943,9 +944,22 @@ def chain(
                 if not ok:
                     break
                 last = cur
-            merged[mode].append(effect[last] <= -delta)
-    out = {mode: sum(xs) / len(xs) for mode, xs in merged.items()}
-    out["both_never_more"] = all(
+            merged[mode].append(versions.index(last))
+    out = {
+        mode: sum(effect[versions[i]] <= -delta for i in xs) / len(xs)
+        for mode, xs in merged.items()
+    }  # the share of chains that merge more than delta of degradation against V0
+    out[
+        "last_merged_effect_points"
+    ] = {  # the registered measure: true effect of the last merged version against V0
+        mode: statistics.fmean(100 * effect[versions[i]] for i in xs)
+        for mode, xs in merged.items()
+    }
+    out["last_merged_version"] = {
+        mode: {versions[i]: xs.count(i) / len(xs) for i in sorted(set(xs))}
+        for mode, xs in merged.items()
+    }
+    out["both_never_more"] = all(  # (b) never merges a later version than (a)
         b <= a for a, b in zip(merged["predecessor"], merged["both"], strict=True)
     )
     out["effects"] = effect
@@ -1056,20 +1070,29 @@ def experiment_6_boot(
         rng = random.Random(seed + 6 + int(lo * 10))
 
         def diff(sample):
-            a = p_ = n = 0
+            """PH's pass share minus AgentiCI's, each change weighted equally ("Intervals")."""
+            per_change = []
             for key, ss in sample.items():
                 k = key[0] if isinstance(key, tuple) else key
                 pr = params(st, by_key[k])
-                for d in simulate.disjoint(
-                    ss, lambda seq, pr=pr: rules.agentici(seq, pr)
-                ):
-                    if not d.pool_end:
-                        a += d.outcome == "pass"
-                        n += 1
-                for d in simulate.disjoint(ss, lambda seq, pr=pr: rules.ph(seq, pr)):
-                    if not d.pool_end:
-                        p_ += d.outcome == "pass"
-            return (p_ - a) / n if n else math.nan
+                ag = [
+                    d
+                    for d in simulate.disjoint(
+                        ss, lambda seq, pr=pr: rules.agentici(seq, pr)
+                    )
+                    if not d.pool_end
+                ]
+                ph_ = [
+                    d
+                    for d in simulate.disjoint(ss, lambda seq, pr=pr: rules.ph(seq, pr))
+                    if not d.pool_end
+                ]
+                if ag and ph_:
+                    per_change.append(
+                        sum(d.outcome == "pass" for d in ph_) / len(ph_)
+                        - sum(d.outcome == "pass" for d in ag) / len(ag)
+                    )
+            return statistics.fmean(per_change) if per_change else math.nan
 
         point = diff(mine)
 

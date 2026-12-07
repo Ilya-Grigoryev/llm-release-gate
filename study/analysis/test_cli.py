@@ -62,7 +62,7 @@ def write_session(
     )
 
 
-def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
+def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
     rng = random.Random(0)
     runs, drift_root, apps = tmp_path / "study", tmp_path / "drift", tmp_path / "apps"
     (apps / "workbench-support").mkdir(parents=True)
@@ -156,6 +156,7 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
         [
             "--runs", str(runs), "--drift", str(drift_root), "--schedule", str(sched), "--apps", str(apps),
             "--out", str(out), "--orderings", "6", "--boot", "4", "--synthetic", "0.001", "--workers", "1", "--blind",
+            "--only", "validate,2,3,4,5,6,7,8,drift,10",
         ]
     )  # fmt: skip
     assert code == 0
@@ -185,7 +186,14 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
     res2 = json.loads((out2 / "results.json").read_text())
     assert set(res2["exp10"]["replication"]) == {"solo"}
     assert "AgentiCI" in (out2 / "tables/exp10_table9a.csv").read_text()
-    printed = capsys.readouterr().out
+    captured = capsys.readouterr()
+    printed = captured.out
+    assert "grad" not in captured.err and "Warning" not in captured.err
+    assert not [
+        w
+        for w in recwarn
+        if "statsmodels" in str(w.filename) or "drift.py" in str(w.filename)
+    ]
     assert (
         "share" not in printed and "rate" not in printed
     )  # blind: counts and hashes only

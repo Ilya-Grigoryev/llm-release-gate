@@ -9,10 +9,11 @@ uv run python study/analyze.py --out data/analysis/RUN --blind --orderings 20 --
 uv run python study/analyze.py --out data/analysis/E --only 10 --main data/analysis/RUN/results.json   # E, once
 ```
 
-`--blind` prints only counts and the sha256 of each file written, and silences warnings (statsmodels prints fitted
-numbers in them): the check that the code runs on the real pools
+`--blind` prints only counts and the sha256 of each file written; the REML fits catch statsmodels' warnings (they
+print fitted numbers) and only count them, in every mode: the check that the code runs on the real pools
 before it is frozen (tag `study/analysis-1`, before 14.12.2026). Until then nobody opens the output. `--only 3,4,drift`
-runs part of it; `--workers` sets the processes (default 2: the server has 3.8 GB). Inputs: `data/runs/study/` (the
+runs part of it; Experiment 10 runs only when named (`--only 10 --main …`), once, after Experiments 2 and 3 are
+committed; `--workers` sets the processes (default 2: the server has 3.8 GB). Inputs: `data/runs/study/` (the
 dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv`, and each application's
 `prices.yaml` in `../apps/`.
 
@@ -79,8 +80,11 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
   orderings, with the number of changes each rests on.
 - **Experiment 8's effects** are found by bisection on the expected scores (Gauss–Hermite, 60 nodes, for `all`; closed
   form for `mean`); `test_synthetic.py` checks that each shape hits μ.
+- **Classes and size bins** read one size per change, `-100 × Δ` rounded to 9 digits, so a break of exactly 5 points
+  is worse than δ and falls in the boundary bin.
 - **Q3's jumps:** with MAD = 0 the mean absolute deviation takes its place in 3 × 1.4826 × MAD.
-- **The chain (Experiment 7)** evaluates (a) and (b) on the same draw per ordering, so (b) never merges more than (a).
+- **The chain (Experiment 7)** evaluates (a) and (b) on the same draw per ordering, so (b) never merges a later
+  version than (a); it reports the true effect of the last merged version against V0 and the share over δ.
 - **Records whose model has no price** count $0 and are reported (`results.json` → `unpriced_records`).
 - **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
   hidden.

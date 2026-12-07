@@ -145,8 +145,10 @@ def side(recs: dict[str, dict | None], keep: set[str], prices) -> Side:
     for case in sorted(keep):
         r = recs[case]
         c = record_cost(r, prices)
-        if c is None:
-            UNPRICED[0] += 1  # a model without a price: counted and reported, priced 0
+        if c is None and r.get("model"):
+            UNPRICED[0] += (
+                1  # an answered record whose model has no price: counted and reported, priced 0
+            )
         cost += c or 0.0
         times.append(_ts(r))
         usable = r.get("error") is None and r.get("score") is not None
@@ -235,6 +237,7 @@ def load(
     """Every recorded session of the data sets named, kept or dropped (`dropped` says why). Sessions of one id recorded
     twice (a dropped session is recorded again at the end of its window) are both returned."""
     plan, prices, out, tags_seen = schedule(schedule_csv), {}, [], []
+    UNPRICED[0] = 0
     hashes: dict[tuple, Counter] = defaultdict(
         Counter
     )  # (repo, pipeline, tag) -> hashes
@@ -259,9 +262,14 @@ def load(
         art, seen = meta_path.parent, defaultdict(set)
         if row["setting"] == "chain":
             files = sorted((art / "chain").glob("*/runs.jsonl"))
+            all_rs = []
             for f in files:
                 rs = read(f)
+                all_rs.append(rs)
                 cases = sorted({r.get("case") for r in rs if r.get("case")})
+                if not cases:  # an empty file: the version has no round
+                    s.chain[f.parent.name] = [None] * rounds
+                    continue
                 reps, bad = sides_of(rs, cases, rounds)
                 s.chain[f.parent.name] = [
                     side(
@@ -281,8 +289,12 @@ def load(
                 for t in range(rounds)
                 if all(v[t] is not None for v in s.chain.values())
             ]
-            if len(kept) < rounds - 1:
+            if not any(usable(r) for rs in all_rs for r in rs):
+                s.dropped = "no usable record"
+            elif len(kept) < rounds - 1:
                 s.dropped = f"{len(kept)} of {rounds} rounds kept"
+            elif models_differ(*all_rs):
+                s.dropped = "the provider reported different models"
             sides = [x for v in s.chain.values() for x in v if x is not None]
         else:
             pdir = next((art / "pair").glob("*"), None)

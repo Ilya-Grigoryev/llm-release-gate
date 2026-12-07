@@ -81,3 +81,47 @@ def test_the_check_cache_key_stays_small():
     assert (
         len(pickle.dumps(key)) < 1000
     )  # a digest per side, not the results themselves
+
+
+def test_a_break_of_exactly_delta_is_worse_and_in_the_boundary_bin():
+    ch = experiments.Change(
+        "solo", "S", 0, [], -53 / 1060, 20, 1.0
+    )  # -5 points, as discrete scores reach it
+    assert ch.worse() and experiments.size_bin(ch.size) == experiments.BOUNDARY
+    assert experiments.Change("solo", "S", 0, [], -0.025, 20, 1.0).clearly_harmless()
+
+
+def test_n_star_is_the_first_n_matching_both_shares():
+    curves = {
+        2: {"block_worse": 0.2, "pass_harmless": 0.9},
+        3: {"block_worse": 0.6, "pass_harmless": 0.5},
+        4: {"block_worse": 0.6, "pass_harmless": 0.9},
+    }
+    assert experiments.n_star(curves, 0.6, 0.8) == 4
+    assert experiments.n_star(curves, 0.7, 0.8) is None
+
+
+def test_the_bound_is_refuted_by_one_change_passing_too_often():
+    def result(effect, passes, decisions):
+        ds = {
+            "AgentiCI": [
+                rules.Decision(
+                    "AgentiCI",
+                    "pass" if i < passes else "block",
+                    "mean",
+                    5,
+                    1.0,
+                    ("s",),
+                )
+                for i in range(decisions)
+            ]
+        }
+        return experiments.Result(
+            experiments.Change("solo", "S", 0, [], effect, 20, 1.0), [], ds
+        )
+
+    assert experiments.confirm_bound([result(-0.06, 4, 4)]) == "refuted"
+    assert experiments.confirm_bound([result(-0.06, 0, 4)]) == "undetermined"
+    assert (
+        experiments.confirm_bound([result(0.0, 4, 4)]) == "no change worse than delta"
+    )
