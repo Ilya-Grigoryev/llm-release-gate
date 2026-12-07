@@ -171,6 +171,6 @@ def test_drift_jobs_without_records_or_meta_are_dropped_and_reported(tmp_path):
     assert kept == {"workbench-support": []}
     assert sorted(p.dropped for p in dropped) == [
         "no meta.json: the job did not finish",
-        "no records",
+        "no usable record",  # the pair's directory exists, its record files do not
     ]
     assert all(p.start > 0 for p in dropped)
