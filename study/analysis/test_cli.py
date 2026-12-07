@@ -1,0 +1,138 @@
+"""The whole analysis on a small recorded set: synthetic sessions in the layout the dispatcher and fetch-drift.sh copy
+(meta.json, base.jsonl, candidate.jsonl, run.json), every experiment, tables, figures and the manifest."""
+
+import json
+import random
+from datetime import UTC, datetime, timedelta
+
+from analysis import cli
+
+CASES = [f"c{i:02}" for i in range(8)]
+CHECKS = ("a", "b")
+MODEL = "claude-haiku-5-5"
+
+
+def records(rng, p_fail, rounds, t0, config):
+    out = []
+    for rep in range(rounds):
+        for case in CASES:
+            hits = {h: rng.random() > p_fail for h in CHECKS}
+            ts = t0 + timedelta(seconds=10 * rep + CASES.index(case))
+            out.append(
+                {
+                    "case": case,
+                    "rep": rep,
+                    "score": float(all(hits.values())),
+                    "hits": hits,
+                    "error": None,
+                    "config_hash": config,
+                    "set_hash": "set",
+                    "requested_model": MODEL,
+                    "model": MODEL,
+                    "timestamp": ts.isoformat(),
+                    "wall_s": 2.0,
+                    "input_tokens": 1000,
+                    "output_tokens": 100,
+                    "trace": None,
+                }
+            )
+    return out
+
+
+def write_session(
+    root, repo, run, sid, old, new, pfail_b, pfail_c, t0, rng, pipeline="support"
+):
+    art = root / repo / str(run) / f"study-{sid}-{run}-1"
+    pdir = art / "pair" / pipeline
+    pdir.mkdir(parents=True)
+    for name, pf, tag in (("base", pfail_b, old), ("candidate", pfail_c, new)):
+        rs = records(rng, pf, 5, t0, f"h-{tag}")
+        (pdir / f"{name}.jsonl").write_text("\n".join(json.dumps(r) for r in rs) + "\n")
+    (art / "meta.json").write_text(
+        json.dumps(
+            {
+                "session": sid,
+                "old": old,
+                "new": new,
+                "rounds": 5,
+                "pairs": [],
+                "attempt": 1,
+            }
+        )
+    )
+
+
+def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
+    rng = random.Random(0)
+    runs, drift_root, apps = tmp_path / "study", tmp_path / "drift", tmp_path / "apps"
+    (apps / "workbench-support").mkdir(parents=True)
+    (apps / "workbench-support" / "prices.yaml").write_text(f"{MODEL}: [1, 5]\n")
+    rows = ["session,data,setting,repo,change,n,old,new,chain,rounds,date,slot,order"]
+    t0 = datetime(2026, 12, 2, 7, tzinfo=UTC)
+    run = 1000
+    for change, pf in (("AA", 0.05), ("S01", 0.05), ("S07", 0.6)):
+        for n in range(1, 5):
+            sid = f"B-{change}-solo-{n}"
+            new = "drift/base" if change == "AA" else f"study/{change}"
+            rows.append(
+                f"{sid},B,solo,workbench-support,{change},{n},drift/base,{new},,5,2026-12-02,07:00,1"
+            )
+            write_session(
+                runs,
+                "workbench-support",
+                run,
+                sid,
+                "drift/base",
+                new,
+                0.05,
+                pf,
+                t0,
+                rng,
+            )
+            run, t0 = run + 1, t0 + timedelta(hours=6)
+    sched = tmp_path / "schedule.csv"
+    sched.write_text("\n".join(rows) + "\n")
+    # two scheduled drift jobs
+    for j in range(4):
+        art = drift_root / "workbench-support" / str(5000 + j) / f"drift-{5000 + j}-1"
+        for pair in ("same", "change"):
+            pdir = art / pair / "support"
+            pdir.mkdir(parents=True)
+            for name in ("base", "candidate"):
+                rs = records(rng, 0.05, 5, t0 + timedelta(days=j), f"h-{pair}-{name}")
+                (pdir / f"{name}.jsonl").write_text(
+                    "\n".join(json.dumps(r) for r in rs) + "\n"
+                )
+        start = (t0 + timedelta(days=j)).isoformat()
+        (art / "meta.json").write_text(
+            json.dumps(
+                {
+                    "pairs": [
+                        {"pair": p, "start": start, "exit": 0}
+                        for p in ("same", "change")
+                    ]
+                }
+            )
+        )
+        (art.parent / "run.json").write_text(json.dumps({"event": "schedule"}))
+    out = tmp_path / "out"
+    code = cli.main(
+        [
+            "--runs", str(runs), "--drift", str(drift_root), "--schedule", str(sched), "--apps", str(apps),
+            "--out", str(out), "--orderings", "6", "--boot", "4", "--synthetic", "0.001", "--workers", "1", "--blind",
+        ]
+    )  # fmt: skip
+    assert code == 0
+    res = json.loads((out / "results.json").read_text())
+    assert res["sessions"] == {"recorded": 12, "kept": 12, "dropped": {}}
+    assert set(res["exp3"]) == {"solo"} and "AgentiCI" in res["rules"]
+    for f in ("tables/table9a_false_pass.csv", "tables/exp3_detection.csv", "tables/table9b_pools.csv",
+              "tables/exp5_undecided.csv", "tables/exp6_burden.csv", "tables/exp7_sweep.csv",
+              "tables/exp7_retries.csv", "figures/fig3_detection.png", "figures/fig4_cost_detection.png",
+              "MANIFEST.txt"):  # fmt: skip
+        assert (out / f).is_file(), f
+    assert res["exp8"]["solo"]["checks"] == len(CASES) * len(CHECKS)
+    printed = capsys.readouterr().out
+    assert (
+        "share" not in printed and "rate" not in printed
+    )  # blind: counts and hashes only

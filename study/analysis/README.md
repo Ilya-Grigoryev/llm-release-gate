@@ -1,0 +1,74 @@
+# The study's analysis
+
+One command builds every registered table and figure of `study/preregistration.md` (data sets B–E, Experiments 2–8
+and 10) and `study/drift-job.md` (data set A, Experiments 1, 2 and 9) from the recorded runs:
+
+```sh
+uv run python study/analyze.py --out data/analysis/RUN            # registered sizes: 1 000 orderings, 2 000 resamples
+uv run python study/analyze.py --out data/analysis/RUN --blind --orderings 20 --boot 20 --synthetic 0.002
+```
+
+`--blind` prints only counts and the sha256 of each file written: the check that the code runs on the real pools
+before it is frozen (tag `study/analysis-1`, before 14.12.2026). Until then nobody opens the output. `--only 3,4,drift`
+runs part of it; `--workers` sets the processes (default 2: the server has 3.8 GB). Inputs: `data/runs/study/` (the
+dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv`, and each application's
+`prices.yaml` in `../apps/`.
+
+## Output
+
+| File | Registered as |
+|---|---|
+| `tables/table9a_false_pass.csv` | Table 9a: false passes per rule and setting, with x/M over disjoint decisions and the boundary bin |
+| `tables/table9a_sensitivity.csv` | The sensitivity analyses of "Simulator": independent rounds, resampled cases, version errors dropped (reported, never used to confirm) |
+| `tables/exp3_detection.csv` | Fig. 3's points: block, pass, undecided per change and rule; which rule blocked; rounds and cost |
+| `tables/table9b_pools.csv` | Table 9b, pool part: false blocks on the A/A pools at the full budget (descriptive) |
+| `results.json` → `exp3` | Experiment 3's verdict on AgentiCI's bound per setting (refuted / at its level / undetermined) |
+| `results.json` → `exp4`, `figures/fig4_cost_detection.png` | Experiment 4: FS-n for n = 2..B, n*, the cost ratio with its bootstrap interval, the verdict |
+| `tables/exp5_undecided.csv`, `results.json` → `exp5` | Experiment 5: undecided shares with L_team, the second budget, the error of the cost estimate, spending over the limit |
+| `tables/exp6_burden.csv`, `tables/exp6_boot.csv` | Experiment 6: AgentiCI and PH per change and size bin; PH's pass share minus AgentiCI's per bin with its bootstrap interval |
+| `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
+| `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
+| `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9 |
+| `figures/fig3_detection.png`, `fig5_series_*.png`, `fig6_gap.png` | Figs. 3, 5b, 6 |
+| `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E (once, after 2 and 3 on A–D are committed) |
+| `MANIFEST.txt` | sha256 of every file |
+
+## Modules
+
+| Module | What |
+|---|---|
+| `pools.py` | sessions B–E from `meta.json` and `schedule.csv`; rounds after the registered exclusions; cost at the application's prices; true effects |
+| `rules.py` | AgentiCI (the gate's `mean.capitals`/`mean.first`, `criterion.whole_runs`, `gate.plan`), RC, PH, FS-n; single run, fixed n, stored baseline, McNemar, confidence bound |
+| `simulate.py` | orderings (seed 20261214 + the change's position, `pools.ORDER`), independent rounds, disjoint decisions, the bootstrap resample |
+| `experiments.py` | settings and parameters (K_pass, B, L_pair, L_team, τ, S̄_release), Experiments 2 (pools), 3–7, 10 |
+| `drift.py` | data set A: Experiments 1, 2 (Q4) and 9 |
+| `synthetic.py` | Experiment 8 |
+| `stats.py` | Clopper–Pearson, Wilson, percentile intervals |
+
+## Choices made in the code (not in the plan)
+
+- **The gate's functions.** `mean.py` is unchanged since the freeze tag `v0.1.0-dev.22`; in `criterion.py` only
+  `floor`, `weak`, `runs_to_block` and `first_block` changed since, not `whole_runs`. The package's functions are therefore
+  the freeze tag's. `test_rules.py` checks AgentiCI's loop against the gate's own (`pr.buy` with `gate.main`) on recorded
+  answers: verdict and rounds equal.
+- **As the gate decides.** Before K_c the verdict is inconclusive; from K_c on, the rule on the mean decides at the first
+  look from run 2 at which a side crossed (`mean.decide`, `min_runs=2`), and the checks, read once on rounds 1..K_c, block
+  whatever the mean did.
+- **The rule on checks in canonical order.** The test splits whole runs, so its verdict does not depend on which round is
+  which; the rounds are passed in the order (session, repetition), which lets the verdict be cached per set of rounds.
+  With more than 2 000 splits the gate's random splits (seed 0) are drawn over positions, and the canonical order fixes
+  them too.
+- **Experiment 8's rule on checks** is vectorised for complete runs; `test_synthetic.py` checks it against
+  `criterion.whole_runs` on random sets.
+- **c̄_release** of support alone, receipts with one call and telecom comes from the drift job's unchanged pairs up to
+  30.11.2026, of the simulated user and receipts with two calls from their first A/A session; `results.json` →
+  `checks.L_team_vs_F` sets L_team beside the values F's commits used.
+- **Experiment 5's second budget** continues the same sequence with twice the money limit and B more rounds (a re-run
+  of the job, `pr.resume`).
+- **Bootstraps.** Experiment 4's cost ratio (and quality gap), Experiment 6's difference per size bin and Experiment 7's
+  chain gap are bootstrapped as "Intervals" says; the sweep and the retries are reported as point estimates over the
+  orderings, with the number of changes each rests on.
+- **Experiment 8's effects** are found by bisection on the expected scores (Gauss–Hermite, 60 nodes, for `all`; closed
+  form for `mean`); `test_synthetic.py` checks that each shape hits μ.
+- **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
+  hidden.

@@ -1,0 +1,678 @@
+"""Data set A, the drift job (study/drift-job.md): Experiment 1 (Q1 independence of rounds, variance split and design
+effect; Q2 shifts that hit two versions differently; Q3 jumps), Experiment 2's drift part (Q4 false blocks in one job and
+apart, the validity window) and Experiment 9 (stress: the worst jobs)."""
+
+import json
+import math
+import random
+import statistics
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+from scipy.stats import f as f_dist
+from scipy.stats import ttest_rel
+
+from analysis import rules, stats
+from analysis.pools import Round, Side, read, side
+from llm_release_gate.prices import load_prices
+
+SETTINGS = {
+    "workbench-support": "solo",
+    "receipt-intake": "rc1",
+    "telecom-support": "tel",
+}  # pipeline of each repository's drift job: support, sroie-image, telecom
+GAP_BINS = [
+    (0, 0.5),
+    (0.5, 18),
+    (18, 30),
+    (30, 54),
+    (54, 168),
+    (168, 336),
+    (336, math.inf),
+]
+BOOT_SEED = 20261124
+
+
+@dataclass
+class Pair:
+    """One pair of one drift job: its kept repetitions (side b, side c), hashes and models."""
+
+    job: str  # repository/run id
+    kind: str  # same, change
+    start: float  # POSIX seconds of the job's start
+    rounds: list[Round]
+    reps_b: int
+    reps_c: int
+    hashes: dict[str, set] = field(
+        default_factory=dict
+    )  # side -> {(config, set, requested_model)}
+    models: list[str] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        return self.reps_b == 5 and self.reps_c == 5
+
+
+def restrict(x: Side, cases: set[str]) -> Side:
+    """The side over `cases` only: both sides of a comparison must score the same cases."""
+    return replace(
+        x,
+        scores={c: v for c, v in x.scores.items() if c in cases},
+        hits={k: v for k, v in x.hits.items() if k[0] in cases},
+        fields={c: v for c, v in x.fields.items() if c in cases},
+    )
+
+
+def matched(name: str, t: int, b: Side, c: Side) -> Round | None:
+    common = b.scores.keys() & c.scores.keys()
+    return Round(name, t, restrict(b, common), restrict(c, common)) if common else None
+
+
+def _drift_side(recs: dict[str, dict | None], prices) -> Side | None:
+    """drift-job.md, "Exclusions": a repetition with more than 10 % of cases without an error-free record is dropped;
+    otherwise S is taken over the cases that have one."""
+    ok = {
+        c
+        for c, r in recs.items()
+        if r is not None and r.get("error") is None and r.get("score") is not None
+    }
+    if len(recs) - len(ok) > 0.1 * len(recs):
+        return None
+    return side(recs, ok, prices)
+
+
+def load_drift(root: Path, apps: Path) -> dict[str, list[Pair]]:
+    """repository -> pairs of the scheduled drift jobs (manual runs are smoke tests and are left out)."""
+    out: dict[str, list[Pair]] = defaultdict(list)
+    prices = {}
+    for meta_path in sorted(root.glob("*/*/*/meta.json")):
+        repo, run = meta_path.parts[-4], meta_path.parts[-3]
+        info_path = meta_path.parents[1] / "run.json"
+        info = json.loads(info_path.read_text()) if info_path.is_file() else {}
+        if info.get("event") != "schedule":
+            continue
+        prices.setdefault(repo, load_prices(apps / repo / "prices.yaml"))
+        meta = json.loads(meta_path.read_text())
+        for p in meta.get("pairs", []):
+            pdir = next((meta_path.parent / p["pair"]).glob("*"), None)
+            if pdir is None:
+                continue
+            base, cand = read(pdir / "base.jsonl"), read(pdir / "candidate.jsonl")
+            if not base and not cand:
+                continue  # a job that produced no usable records is dropped
+            cases = sorted({r.get("case") for r in base + cand if r.get("case")})
+            last_b = {(r.get("case"), r.get("rep")): r for r in base}
+            last_c = {(r.get("case"), r.get("rep")): r for r in cand}
+            rounds, rb, rc_ = [], 0, 0
+            for t in range(5):
+                sb = _drift_side({c: last_b.get((c, t)) for c in cases}, prices[repo])
+                sc = _drift_side({c: last_c.get((c, t)) for c in cases}, prices[repo])
+                rb, rc_ = rb + (sb is not None), rc_ + (sc is not None)
+                r = (
+                    matched(f"{repo}/{run}/{p['pair']}", t, sb, sc)
+                    if sb and sc
+                    else None
+                )
+                if r:
+                    rounds.append(r)
+            start = datetime.fromisoformat(p["start"]).timestamp()
+            hashes = {
+                s: {
+                    (r.get("config_hash"), r.get("set_hash"), r.get("requested_model"))
+                    for r in rs
+                    if r.get("error") is None
+                }
+                for s, rs in (("b", base), ("c", cand))
+            }
+            models = sorted({r.get("model") for r in base + cand if r.get("model")})
+            out[repo].append(
+                Pair(f"{repo}/{run}", p["pair"], start, rounds, rb, rc_, hashes, models)
+            )
+    return dict(out)
+
+
+def hash_report(pairs: list[Pair]) -> dict[str, int]:
+    """drift-job.md: each setting must show one config_hash, set_hash and requested_model per side type."""
+    seen = defaultdict(set)
+    for p in pairs:
+        for s, hs in p.hashes.items():
+            seen[p.kind, s] |= hs
+    return {f"{k}/{s}": len(v) for (k, s), v in seen.items()}
+
+
+def day_of(p: Pair) -> str:
+    return datetime.fromtimestamp(p.start, UTC).date().isoformat()
+
+
+def hour_of(p: Pair) -> int:
+    return datetime.fromtimestamp(p.start, UTC).hour
+
+
+# --- Q1: independence of rounds ---
+
+
+def anova(groups: list[list[float]]) -> tuple[float, float, float, int]:
+    """One-way ANOVA with equal group sizes: MSB, MSW, F, J."""
+    j, n = len(groups), len(groups[0])
+    grand = statistics.fmean(x for g in groups for x in g)
+    means = [statistics.fmean(g) for g in groups]
+    msb = n * sum((m - grand) ** 2 for m in means) / (j - 1)
+    msw = sum((x - m) ** 2 for g, m in zip(groups, means, strict=True) for x in g) / (
+        j * (n - 1)
+    )
+    return msb, msw, (msb / msw if msw > 0 else math.inf), j
+
+
+def icc(groups: list[list[float]], level: float = 0.95) -> dict:
+    """rho_D = (F - 1) / (F + 4), truncated at 0, with its exact interval from the F distribution (Searle); the F test
+    of no group effect."""
+    msb, msw, f, j = anova(groups)
+    d1, d2 = j - 1, 4 * j
+    a = (1 - level) / 2
+    fl = f / f_dist.ppf(1 - a, d1, d2)
+    fu = f / f_dist.ppf(a, d1, d2)
+
+    def r(x):
+        return max(0.0, (x - 1) / (x + 4))
+
+    return {
+        "rho": r(f),
+        "low": r(fl),
+        "high": r(fu),
+        "F": f,
+        "p": float(f_dist.sf(f, d1, d2)),
+        "jobs": j,
+        "tau2": max(0.0, (msb - msw) / 5),
+    }
+
+
+def diffs(p: Pair) -> list[float]:
+    return [
+        r.cand.score - r.base.score for r in sorted(p.rounds, key=lambda r: r.index)
+    ]
+
+
+def q1(pairs: list[Pair]) -> dict:
+    out = {}
+    for kind in ("same", "change"):
+        groups = [diffs(p) for p in pairs if p.kind == kind and p.complete]
+        if len(groups) >= 3:
+            out[kind] = icc(groups)
+    decided = [v for v in out.values()]
+    if decided and all(v["high"] < 0.10 for v in decided):
+        verdict = "independent"
+    elif any(v["p"] < 0.05 and v["rho"] >= 0.10 for v in decided):
+        verdict = "large"
+    else:
+        verdict = "undetermined"
+    out["verdict"] = verdict
+    return out
+
+
+def design_effect(pairs: list[Pair]) -> dict:
+    """Var(D_t) over the unchanged pairs against sum_i Var(d_i) / N^2."""
+    same = [p for p in pairs if p.kind == "same" and p.complete]
+    ds = [x for p in same for x in diffs(p)]
+    per_case = defaultdict(list)
+    for p in same:
+        for r in p.rounds:
+            for c in r.base.scores.keys() & r.cand.scores.keys():
+                per_case[c].append(r.cand.scores[c] - r.base.scores[c])
+    n = len(per_case)
+    if len(ds) < 2 or not n:
+        return {}
+    indep = sum(statistics.pvariance(v) for v in per_case.values() if len(v) > 1) / n**2
+    var_d = statistics.variance(ds)
+    return {
+        "var_D": var_d,
+        "independent_cases": indep,
+        "ratio": var_d / indep if indep else math.nan,
+    }
+
+
+def _reml(df, y: str, with_day: bool) -> dict:
+    """REML fit of y = mu + time of day + day + job within day + side within job + run (telecom: no day level)."""
+    import numpy as np
+    import statsmodels.formula.api as smf
+
+    vc = (
+        {"job": "0 + C(job)", "side": "0 + C(side)"}
+        if with_day
+        else {"side": "0 + C(side)"}
+    )
+    fixed = f"{y} ~ C(tod)" if df["tod"].nunique() > 1 else f"{y} ~ 1"
+    try:
+        m = smf.mixedlm(
+            fixed,
+            df,
+            groups=df["day" if with_day else "job"],
+            vc_formula=vc,
+            re_formula="1",
+        ).fit(reml=True)
+    except (ValueError, np.linalg.LinAlgError) as e:  # a singular fit is reported
+        return {"error": str(e)[:200]}
+    parts = {("day" if with_day else "job"): float(m.cov_re.iloc[0, 0])}
+    for name, v in zip(m.model.exog_vc.names, m.vcomp, strict=True):
+        parts[name] = float(v)
+    parts["run"] = float(m.scale)
+    total = sum(parts.values())
+    shares = {k: v / total for k, v in parts.items()} if total else {}
+    rho_s = sum(v for k, v in shares.items() if k != "run")
+    return {
+        "variance": parts,
+        "shares": shares,
+        "rho_S": rho_s,
+        "ess": 5 / (1 + 4 * rho_s),
+        "converged": bool(m.converged),
+    }
+
+
+def variance_split(pairs: list[Pair], with_day: bool = True, boot: int = 0) -> dict:
+    """Q1's variance split (Table 10): the run scores S of the unchanged pair, by REML, with bootstrap intervals over
+    days for each share, rho_S and its effective sample size; the same split for the pass rate of each check that
+    varies, the checks without variance counted and those whose between-job share (day and job) is above one half
+    named."""
+    import pandas as pd
+
+    rows = []
+    for p in pairs:
+        if p.kind != "same" or not p.complete:
+            continue
+        for r in p.rounds:
+            for s, x in (("b", r.base), ("c", r.cand)):
+                rates = defaultdict(list)
+                for (_case, check), v in x.hits.items():
+                    if v is not None:
+                        rates[check].append(float(v))
+                rows.append(
+                    {
+                        "S": x.score,
+                        "day": day_of(p),
+                        "job": p.job,
+                        "side": f"{p.job}/{s}",
+                        "tod": "night" if hour_of(p) < 6 or hour_of(p) >= 18 else "day",
+                        **{
+                            f"chk_{i}": statistics.fmean(v)
+                            for i, (_c, v) in enumerate(sorted(rates.items()))
+                        },
+                    }
+                )
+    if len(rows) < 20:
+        return {}
+    df = pd.DataFrame(rows)
+    out = _reml(df, "S", with_day)
+    if boot and "error" not in out:
+        rng = random.Random(BOOT_SEED + 1)
+        days = sorted(df["day"].unique())
+        draws = defaultdict(list)
+        for _ in range(boot):
+            parts = []
+            for k, d in enumerate(rng.choice(days) for _ in days):
+                x = df[df["day"] == d].copy()
+                for col in ("day", "job", "side"):
+                    x[col] = x[col] + f"#{k}"
+                parts.append(x)
+            fit = _reml(pd.concat(parts), "S", with_day)
+            if "error" in fit:
+                continue
+            for name, v in fit["shares"].items():
+                draws[name].append(v)
+            draws["rho_S"].append(fit["rho_S"])
+        out["intervals"] = {k: stats.interval(v) for k, v in draws.items()}
+        out["intervals"]["ess"] = tuple(
+            5 / (1 + 4 * r) for r in reversed(out["intervals"].get("rho_S", (0, 0)))
+        )
+        out["resamples"] = len(draws["rho_S"])
+    names = sorted(
+        {
+            check
+            for p in pairs
+            for r in p.rounds
+            for side in (r.base, r.cand)
+            for _c, check in side.hits
+        }
+    )
+    flat, between = 0, []
+    for i, check in enumerate(names):
+        col = f"chk_{i}"
+        if col not in df or df[col].nunique() <= 1:
+            flat += 1
+            continue
+        fit = _reml(df.dropna(subset=[col]), col, with_day)
+        if "error" in fit:
+            continue
+        share = sum(v for k, v in fit["shares"].items() if k in ("day", "job"))
+        if share > 0.5:
+            between.append(check)
+    out["checks"] = {
+        "without_variance": flat,
+        "between_job_over_half": between,
+        "checks": len(names),
+    }
+    return out
+
+
+# --- Q2 and Q3 ---
+
+
+def q2(pairs: list[Pair], boot: int) -> dict:
+    jobs = defaultdict(dict)
+    for p in pairs:
+        if p.complete:
+            jobs[p.job][p.kind] = p
+    both = [j for j, v in jobs.items() if "same" in v and "change" in v]
+    if len(both) < 3:
+        return {}
+    ch = icc([diffs(jobs[j]["change"]) for j in both])
+    co = icc([diffs(jobs[j]["same"]) for j in both])
+    days = defaultdict(list)
+    for j in both:
+        days[day_of(jobs[j]["same"])].append(j)
+    rng = random.Random(BOOT_SEED + 2)
+    diff = []
+    keys = sorted(days)
+    for _ in range(boot):
+        draw = [j for d in (rng.choice(keys) for _ in keys) for j in days[d]]
+        if len(draw) < 3:
+            continue
+        diff.append(
+            icc([diffs(jobs[j]["change"]) for j in draw])["tau2"]
+            - icc([diffs(jobs[j]["same"]) for j in draw])["tau2"]
+        )
+    lo, hi = stats.interval(diff) if diff else (math.nan, math.nan)
+    verdict = (
+        "moves with the session"
+        if ch["p"] < 0.05 and lo > 0
+        else "does not move"
+        if ch["high"] < 0.10
+        else "undetermined"
+    )
+    return {
+        "change": ch,
+        "control": co,
+        "tau2_diff_interval": (lo, hi),
+        "verdict": verdict,
+    }
+
+
+def q3(pairs: list[Pair], window_days: int) -> dict:
+    """Job means of the unchanged pair over the series and the jumps (median +- 3 x 1.4826 x MAD of the other jobs
+    within the window); night against afternoon, paired by date."""
+    same = sorted(
+        (p for p in pairs if p.kind == "same" and p.rounds), key=lambda p: p.start
+    )
+    means = [
+        (p, statistics.fmean(x.score for r in p.rounds for x in (r.base, r.cand)))
+        for p in same
+    ]
+    jumps = []
+    for i, (p, m) in enumerate(means):
+        others = [
+            mm
+            for j, (q, mm) in enumerate(means)
+            if j != i and abs(q.start - p.start) <= window_days * 86400
+        ]
+        if not others:
+            continue
+        med = statistics.median(others)
+        mad = statistics.median(abs(x - med) for x in others)
+        spread = (
+            1.4826 * mad if mad > 0 else statistics.fmean(abs(x - med) for x in others)
+        )
+        if (spread > 0 and abs(m - med) > 3 * spread) or (spread == 0 and m != med):
+            prev = means[i - 1][0].models if i else []
+            jumps.append(
+                {
+                    "job": p.job,
+                    "hour": hour_of(p),
+                    "models": p.models,
+                    "models_before": prev,
+                }
+            )
+    by_day = defaultdict(dict)
+    for p, m in means:
+        by_day[day_of(p)]["night" if hour_of(p) < 6 or hour_of(p) >= 18 else "day"] = m
+    paired = [
+        (v["night"], v["day"]) for v in by_day.values() if "night" in v and "day" in v
+    ]
+    t = ttest_rel(*zip(*paired, strict=True)) if len(paired) >= 3 else None
+    return {
+        "series": [(p.job, p.start, m) for p, m in means],
+        "jumps": jumps,
+        "night_vs_day": None
+        if t is None
+        else {"t": float(t.statistic), "p": float(t.pvalue), "days": len(paired)},
+    }
+
+
+# --- Q4 and Experiment 9 ---
+
+
+def decide(
+    rounds_: list[Round], p: rules.Params, stored: list[float]
+) -> dict[str, rules.Decision]:
+    return rules.all_rules(rounds_[:5], p, stored)
+
+
+def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
+    """False blocks of every rule on the unchanged pairs: in one job, and apart by the gap between the two sides."""
+    same = sorted(
+        (x for x in pairs if x.kind == "same" and min(x.reps_b, x.reps_c) >= 3),
+        key=lambda x: x.start,
+    )
+    stored_for = {}
+    for i, x in enumerate(
+        same
+    ):  # stored baseline: side b of the previous unchanged pair
+        stored_for[x.job] = [r.base.score for r in same[i - 1].rounds] if i else []
+    same_job = {x.job: decide(x.rounds, p, stored_for[x.job]) for x in same}
+    names = sorted({n for d in same_job.values() for n in d})
+    out = {"same_job": {}, "apart": {}}
+    for n in names:
+        ds = [d[n] for d in same_job.values() if n in d]
+        x = sum(d.outcome == "block" for d in ds)
+        lo, hi = stats.wilson(x, len(ds))
+        verdict = (
+            "at its level" if hi <= 0.05 else "above" if lo > 0.05 else "undetermined"
+        )
+        out["same_job"][n] = {
+            "x": x,
+            "n": len(ds),
+            "rate": x / len(ds) if ds else math.nan,
+            "wilson": (lo, hi),
+            "undecided": sum(d.outcome == "undecided" for d in ds) / len(ds)
+            if ds
+            else math.nan,
+            "verdict": verdict if n == "AgentiCI" else None,
+        }
+    # apart: side b of one pair against side c of another pair of the same version; [0, 0.5): the unchanged pair against
+    # the change pair's old side, the same version run minutes later in the same job
+    by_job = defaultdict(dict)
+    for x in pairs:
+        by_job[x.job][x.kind] = x
+    combos = []
+    for a in same:
+        for b in same:
+            if a.job != b.job:
+                combos.append((abs(b.start - a.start) / 3600, a, "b", b, "c"))
+        ch = by_job[a.job].get("change")
+        if ch and min(ch.reps_b, 3) >= 3:
+            combos.append((0.0, ch, "b", a, "c"))
+    per_bin = defaultdict(lambda: defaultdict(list))
+    var_bin = defaultdict(list)
+    for gap, a, sa, b, sb in combos:
+        ra = sorted(a.rounds, key=lambda r: r.index)
+        rb = sorted(b.rounds, key=lambda r: r.index)
+        mixed = [
+            r
+            for t, (x, y) in enumerate(zip(ra, rb))
+            if (r := matched(f"{a.job}|{b.job}", t, x.base, y.cand)) is not None
+        ]
+        if len(mixed) < 3:
+            continue
+        g = next(bb for bb in GAP_BINS if bb[0] <= gap < bb[1])
+        ds = decide(mixed, p, stored_for.get(b.job, []))
+        for n, d in ds.items():
+            per_bin[g][n].append((day_of(a), d.outcome == "block"))
+        var_bin[g].append(statistics.fmean(r.cand.score - r.base.score for r in mixed))
+    rng = random.Random(BOOT_SEED + 4)
+    same_blocks = {
+        n: [
+            (day_of(x), same_job[x.job][n].outcome == "block")
+            for x in same
+            if n in same_job[x.job]
+        ]
+        for n in names
+    }
+    for g in GAP_BINS:
+        if g not in per_bin:
+            continue
+        row = {}
+        for n, xs in per_bin[g].items():
+            rate = statistics.fmean(b for _, b in xs)
+            base = same_blocks.get(n, [])
+            days = sorted({d for d, _ in xs} | {d for d, _ in base})
+            deltas = []
+            for _ in range(boot):
+                draw = [rng.choice(days) for _ in days]
+                w = defaultdict(int)
+                for d in draw:
+                    w[d] += 1
+                num = sum(w[d] * b for d, b in xs)
+                den = sum(w[d] for d, _ in xs)
+                num0 = sum(w[d] * b for d, b in base)
+                den0 = sum(w[d] for d, _ in base)
+                if den and den0:
+                    deltas.append(num / den - num0 / den0)
+            lo, hi = stats.interval(deltas) if deltas else (math.nan, math.nan)
+            base_rate = statistics.fmean(b for _, b in base) if base else math.nan
+            row[n] = {
+                "rate": rate,
+                "n": len(xs),
+                "delta": rate - base_rate,
+                "delta_interval": (lo, hi),
+            }
+        out["apart"][str(g)] = {
+            "rules": row,
+            "var_mean_D": statistics.pvariance(var_bin[g])
+            if len(var_bin[g]) > 1
+            else math.nan,
+        }
+    if setting == "solo":
+        out["validity_window"] = validity_window(out["apart"], combos)
+    return out
+
+
+def validity_window(apart: dict, combos: list) -> str:
+    """The gate's recommended validity window: safe bins (upper bound of Delta_g at most 0.025, all shorter bins safe)
+    up to the first bin whose lower bound is above 0."""
+    last_safe = None
+    for g in GAP_BINS:
+        row = apart.get(str(g), {}).get("rules", {}).get("AgentiCI")
+        if row is None:
+            continue
+        lo, hi = row["delta_interval"]
+        if lo > 0:
+            break
+        if hi <= 0.025:
+            last_safe = g
+        else:
+            break
+    if last_safe is None:
+        return "no reuse recommended"
+    gaps = [gap for gap, *_ in combos if last_safe[0] <= gap < last_safe[1]]
+    return f"{max(gaps):.1f} hours" if gaps else "no reuse recommended"
+
+
+def experiment_9(
+    pairs: list[Pair], p: rules.Params, s05_effect: float | None, boot: int
+) -> dict:
+    """The worst jobs (lowest mean S of the unchanged pair): every rule's false-block rate there against all jobs, and
+    false passes on S05's pair in the support agent's 14:23 jobs if S05 is worse than delta over all its drift-job runs."""
+    same = [x for x in pairs if x.kind == "same" and min(x.reps_b, x.reps_c) >= 3]
+    if not same:
+        return {}
+    k = max(3, len(same) // 10)
+    score = {
+        x.job: statistics.fmean(r.base.score + r.cand.score for r in x.rounds) / 2
+        for x in same
+    }
+    worst = sorted(same, key=lambda x: score[x.job])[:k]
+    out = {"worst_jobs": [x.job for x in worst]}
+    all_d = {x.job: decide(x.rounds, p, []) for x in same}
+    rng = random.Random(BOOT_SEED + 9)
+    for n in sorted({n for d in all_d.values() for n in d}):
+        w = [all_d[x.job][n].outcome == "block" for x in worst if n in all_d[x.job]]
+        a = [all_d[x.job][n].outcome == "block" for x in same if n in all_d[x.job]]
+        days = sorted({day_of(x) for x in same})
+        diffs_ = []
+        for _ in range(boot):
+            draw = {rng.choice(days) for _ in days}
+            ww = [
+                all_d[x.job][n].outcome == "block"
+                for x in worst
+                if day_of(x) in draw and n in all_d[x.job]
+            ]
+            aa = [
+                all_d[x.job][n].outcome == "block"
+                for x in same
+                if day_of(x) in draw and n in all_d[x.job]
+            ]
+            if ww and aa:
+                diffs_.append(statistics.fmean(ww) - statistics.fmean(aa))
+        out[n] = {
+            "worst": statistics.fmean(w) if w else math.nan,
+            "all": statistics.fmean(a) if a else math.nan,
+            "difference_interval": stats.interval(diffs_)
+            if diffs_
+            else (math.nan, math.nan),
+        }
+    if s05_effect is not None and s05_effect <= -p.delta:
+        ch = [x for x in pairs if x.kind == "change" and min(x.reps_b, x.reps_c) >= 3]
+        ch_score = {x.job: score.get(x.job, math.inf) for x in ch}
+        worst_ch = sorted(ch, key=lambda x: ch_score[x.job])[: max(3, len(ch) // 10)]
+        out["s05_false_pass"] = {
+            n: statistics.fmean(
+                decide(x.rounds, p, [])[n].outcome == "pass" for x in worst_ch
+            )
+            for n in ("AgentiCI", "FS", "RC", "PH")
+        }
+    return out
+
+
+def change_effect(pairs: list[Pair]) -> float | None:
+    rs = [r for x in pairs if x.kind == "change" for r in x.rounds]
+    if not rs:
+        return None
+    return statistics.fmean(r.cand.score for r in rs) - statistics.fmean(
+        r.base.score for r in rs
+    )
+
+
+def release_round_cost(pairs: list[Pair], until: float) -> float | None:
+    """c_release: the mean cost of a round of the release (the unchanged pair, both versions) up to 30.11.2026."""
+    rs = [
+        r.cost for x in pairs if x.kind == "same" and x.start <= until for r in x.rounds
+    ]
+    return statistics.fmean(rs) if rs else None
+
+
+def job_cost(pairs: list[Pair]) -> dict:
+    """Q1 "large": what a stricter unit would cost needs the recorded cost and duration of a job (both pairs)."""
+    jobs = defaultdict(list)
+    for p in pairs:
+        jobs[p.job].append(p)
+    costs = [sum(r.cost for p in ps for r in p.rounds) for ps in jobs.values()]
+    mins = [
+        (max(x.end for p in ps for r in p.rounds for x in (r.base, r.cand))
+         - min(x.start for p in ps for r in p.rounds for x in (r.base, r.cand))) / 60
+        for ps in jobs.values()
+        if any(p.rounds for p in ps)
+    ]  # fmt: skip
+    return {
+        "jobs": len(jobs),
+        "cost_mean": statistics.fmean(costs) if costs else math.nan,
+        "minutes_mean": statistics.fmean(mins) if mins else math.nan,
+    }
