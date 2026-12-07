@@ -65,6 +65,26 @@ class Change:
     def clearly_harmless(self, delta: float = DELTA) -> bool:
         return self.size <= round(50 * delta, 9)
 
+    def summary(self, boot: int) -> dict:
+        """Size of the pool, its true effect with a 95 % interval resampling whole sessions (preregistration, C), and
+        version errors per side."""
+        rng = random.Random(simulate.seed_of(self.position) + 3)
+        draws = [
+            true_effect([rng.choice(self.sessions) for _ in self.sessions])
+            for _ in range(boot)
+        ]
+        return {
+            "sessions": len(self.sessions),
+            "rounds": self.rounds,
+            "c_pair": self.c_pair,
+            "true_effect": self.effect,
+            "true_effect_interval": stats.interval(draws) if draws else (math.nan, math.nan),
+            "version_errors": {
+                side: sum(getattr(r, side).version_errors for s in self.sessions for r in s.rounds)
+                for side in ("base", "cand")
+            },
+        }  # fmt: skip
+
 
 @dataclass
 class Setting:
@@ -283,6 +303,16 @@ def pooled(
     return (statistics.fmean(shares) if shares else float("nan")), x, m, len(shares)
 
 
+def pooled_mc_se(results: Sequence[Result], rule: str, outcome: str) -> float:
+    """Monte Carlo SE of `pooled`'s share: the changes' orderings are independent, each change weighs 1/k."""
+    v = [
+        stats.mc_se(r.share(rule, outcome), sum(rule in o for o in r.orderings)) ** 2
+        for r in results
+        if not math.isnan(r.share(rule, outcome))
+    ]
+    return math.sqrt(sum(v)) / len(v) if v else math.nan
+
+
 def confirm_bound(results: Sequence[Result], delta: float = DELTA) -> str:
     """Experiment 3's verdict on AgentiCI's bound in one setting: refuted, at its level or undetermined."""
     worse = [r for r in results if r.change.worse(delta) and r.change.id != "AA"]
@@ -322,6 +352,7 @@ def table_9a(
                     "rule": rule,
                     "changes": k,
                     "false_pass": rate,
+                    "mc_se": pooled_mc_se(worse, rule, "pass"),
                     "x": x,
                     "M": m,
                     "cp_low": lo,
@@ -372,9 +403,12 @@ def detection_rows(
                         "cost_median": statistics.median(
                             [d.cost for d in ds if not d.pool_end] or [math.nan]
                         ),
-                        "mc_se_block": stats.mc_se(
-                            sum(d.outcome == "block" for d in ds) / n, n
-                        ),
+                        **{
+                            f"mc_se_{o}": stats.mc_se(
+                                sum(d.outcome == o for d in ds) / n, n
+                            )
+                            for o in ("block", "pass", "undecided")
+                        },
                         "disjoint_block": "{}/{}".format(*r.counts(rule, "block")),
                         "disjoint_pass": "{}/{}".format(*r.counts(rule, "pass")),
                         "disjoint_undecided": "{}/{}".format(
@@ -403,6 +437,7 @@ def table_9b_pools(
                         "setting": setting,
                         "rule": rule,
                         "false_block": r.share(rule, "block"),
+                        "mc_se": pooled_mc_se([r], rule, "block"),
                         "undecided": r.share(rule, "undecided"),
                         "x": x,
                         "M": m,
@@ -606,7 +641,11 @@ def experiment_4(
             ]
             if not rs:
                 continue
-            ac = statistics.fmean(r.mean_of("AgentiCI", "cost") for r in rs)
+            # every change weighted equally on both sides, as the point estimates over the orderings
+            acs = [x for r in rs if not math.isnan(x := r.mean_of("AgentiCI", "cost"))]
+            if not acs:
+                continue
+            ac = statistics.fmean(acs)
             fc = []
             for r in rs:
                 p = params(st, r.change)
@@ -618,7 +657,9 @@ def experiment_4(
                         simulate.seed_of(r.change.position),
                     )
                 ]
-                fc += [d.cost for d in ds if not d.pool_end]
+                xs = [d.cost for d in ds if not d.pool_end]
+                if xs:
+                    fc.append(statistics.fmean(xs))
             if fc and statistics.fmean(fc) < ac:
                 out["cheaper_bins"].append(f"[{lo_b}, {hi_b})")
     return out
@@ -1178,7 +1219,7 @@ def table_9b_aa_b5(
         if ch is None:
             continue
         st = settings[name]
-        p = replace(params(st, ch), budget=5, limit=(5 + 0.5) * ch.c_pair)
+        p = replace(params(st, ch), budget=5, limit=None)  # stopped at 5 rounds, as Q4
         rng = random.Random(simulate.SEED + 2)
         per_rule = defaultdict(list)
         for s in ch.sessions:

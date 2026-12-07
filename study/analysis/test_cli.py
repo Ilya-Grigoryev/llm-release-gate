@@ -62,6 +62,13 @@ def write_session(
     )
 
 
+def csv_rows(path):
+    import csv
+
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
 def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
     rng = random.Random(0)
     runs, drift_root, apps = tmp_path / "study", tmp_path / "drift", tmp_path / "apps"
@@ -150,7 +157,9 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
                 }
             )
         )
-        (art.parent / "run.json").write_text(json.dumps({"event": "schedule"}))
+        (art.parent / "run.json").write_text(
+            json.dumps({"event": "schedule", "created_at": start})
+        )
     killed = (
         drift_root / "workbench-support" / "5100"
     )  # killed by its timeout: run.json, no artifact
@@ -184,12 +193,31 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
               "MANIFEST.txt"):  # fmt: skip
         assert (out / f).is_file(), f
     assert res["exp8"]["solo"]["checks"] == len(CASES) * len(CHECKS)
+    s07 = res["changes"]["solo/S07"]
+    lo, hi = s07["true_effect_interval"]
+    assert lo <= s07["true_effect"] <= hi and set(s07["version_errors"]) == {
+        "base",
+        "cand",
+    }
+    assert (
+        res["drift_jobs"]["workbench-support"]["started"] == 5
+    )  # 4 jobs and one killed; the unreadable one not
+    assert "drift_job" in res["drift"]["workbench-support"]["s05_effect"]
+    row = next(
+        r
+        for r in csv_rows(out / "tables/table9a_false_pass.csv")
+        if r["rule"] == "AgentiCI"
+    )
+    assert "mc_se" in row
+    assert {"mc_se_block", "mc_se_pass", "mc_se_undecided"} <= set(
+        csv_rows(out / "tables/exp3_detection.csv")[0]
+    )
     assert sorted(res["drift_dropped"]) == [
         (
             "workbench-support/5100/job (2026-12-09 10:00 UTC): no meta.json: the job did not finish or its "
             "artifact was not copied"
         ),
-        "workbench-support/5101/job (1970-01-01 00:00 UTC): run.json unreadable",
+        "workbench-support/5101/job (time unknown): run.json unreadable",
     ]
     out2 = (
         tmp_path / "out10"

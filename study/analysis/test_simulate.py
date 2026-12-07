@@ -130,13 +130,13 @@ def test_the_validity_window_stops_at_the_first_unsafe_bin():
         str((0.5, 18)): row(-0.01, 0.02),
         str((18, 30)): row(-0.01, 0.06),
     }
-    combos = [
-        (0.2, None, None, None),
-        (10.0, None, None, None),
-        (17.5, None, None, None),
-        (20.0, None, None, None),
-    ]
+    combos = [(g, None, None, None, drift.bin_of(g)) for g in (0.2, 10.0, 17.5, 20.0)]
     assert drift.validity_window(apart, combos) == "17.5 hours"
+    # the change pair's old side within a job sits in [0, 0.5) at its measured gap, whatever that gap is
+    in_job = [(0.15, None, None, None, (0, 0.5)), (0.7, None, None, None, (0, 0.5))]
+    assert (
+        drift.validity_window({str((0, 0.5)): row(-0.01, 0.01)}, in_job) == "0.7 hours"
+    )
     assert (
         drift.validity_window({str((0, 0.5)): row(0.01, 0.05)}, combos)
         == "no reuse recommended"

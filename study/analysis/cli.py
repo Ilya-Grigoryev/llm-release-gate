@@ -137,10 +137,12 @@ def main(argv: list[str] | None = None) -> int:
         drift.load_drift(a.drift, a.apps) if a.drift.is_dir() else ({}, [])
     )
     results["drift_dropped"] = [
-        f"{p.job}/{p.kind} ({datetime.fromtimestamp(p.start, UTC):%Y-%m-%d %H:%M} UTC): {p.dropped}"
+        f"{p.job}/{p.kind} ({'time unknown' if math.isnan(p.start) else f'{datetime.fromtimestamp(p.start, UTC):%Y-%m-%d %H:%M} UTC'}): "
+        f"{p.dropped}"
         for p in dropped_pairs
-    ]
+    ]  # fmt: skip
     results["drift_unpriced_records"] = pools.UNPRICED[0] - results["unpriced_records"]
+    results["drift_jobs"] = drift.jobs_report(a.drift) if a.drift.is_dir() else {}
     c_release = {}
     for repo, ps in pairs.items():
         c = drift.release_round_cost(ps, UNTIL_C_RELEASE)
@@ -176,10 +178,7 @@ def main(argv: list[str] | None = None) -> int:
             k: (settings[k].l_team(), F_L_TEAM[k]) for k in F_L_TEAM if k in settings
         }
     }
-    results["changes"] = {
-        k: {"sessions": len(c.sessions), "rounds": c.rounds, "c_pair": c.c_pair}
-        for k, c in changes.items()
-    }
+    results["changes"] = {k: c.summary(a.boot) for k, c in changes.items()}
     log(
         a.blind,
         f"main analysis: {len(settings)} settings, {len(changes)} pools (A/A included)",
@@ -362,6 +361,14 @@ def main(argv: list[str] | None = None) -> int:
                     describe_change=s == "rc1",
                 ),
             }
+            if (
+                s == "solo"
+            ):  # S05 over its drift-job runs beside its true effect from B (preregistration, C)
+                b_pool = changes.get("solo/S05")
+                res["s05_effect"] = {
+                    "drift_job": drift.change_effect(ps),
+                    "pool_b": b_pool.effect if b_pool else None,
+                }
             if (
                 s == "tel"
             ):  # 12 jobs: reported descriptively throughout (drift-job.md, "Analysis")

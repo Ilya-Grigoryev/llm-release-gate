@@ -117,6 +117,24 @@ def _ts(r: dict) -> tuple[float, float]:
     return end - (r.get("wall_s") or 0.0), end
 
 
+def set_cases(files: Iterable[Path]) -> dict[str, set[str]]:
+    """set_hash -> every case recorded under it: the set's cases, also those no side of a session recorded."""
+    out = defaultdict(set)
+    for f in files:
+        for r in read(f):
+            if r.get("set_hash") and r.get("case"):
+                out[r["set_hash"]].add(r["case"])
+    return out
+
+
+def cases_of(records: list[dict], by_set: dict[str, set[str]] | None) -> list[str]:
+    """The cases a pair must have: those of its one test set if known, else those recorded."""
+    hs = {r.get("set_hash") for r in records if r.get("set_hash")}
+    if by_set and len(hs) == 1 and (h := hs.pop()) in by_set:
+        return sorted(by_set[h] | {r["case"] for r in records if r.get("case")})
+    return sorted({r.get("case") for r in records if r.get("case")})
+
+
 def provider(r: dict | None) -> bool:
     return r is None or bool(PROVIDER.search(r.get("error") or ""))
 
@@ -182,10 +200,11 @@ def pair_rounds(
     rounds: int,
     prices,
     drop_version_errors: bool = False,
+    by_set: dict[str, set[str]] | None = None,
 ) -> tuple[list[Round], str | None]:
     """The kept rounds of a pair, or why the session is dropped. `drop_version_errors`: the sensitivity analysis that
     drops a case with a version error from the round on both sides, as the drift job does, instead of scoring it 0."""
-    cases = sorted({r.get("case") for r in base + cand if r.get("case")})
+    cases = cases_of(base + cand, by_set)
     b, bad_b = sides_of(base, cases, rounds)
     c, bad_c = sides_of(cand, cases, rounds)
     out = []
@@ -244,6 +263,9 @@ def load(
     hashes: dict[tuple, Counter] = defaultdict(
         Counter
     )  # (repo, pipeline, tag) -> hashes
+    by_set = set_cases(
+        f for f in sorted(root.glob("*/*/*/*/*/*.jsonl")) if "smoke" not in f.parts
+    )
     for meta_path in sorted(root.glob("*/*/*/meta.json")):
         if "smoke" in meta_path.parts:
             continue
@@ -269,8 +291,8 @@ def load(
             for f in files:
                 rs = read(f)
                 all_rs.append(rs)
-                cases = sorted({r.get("case") for r in rs if r.get("case")})
-                if not cases:  # an empty file: the version has no round
+                cases = cases_of(rs, by_set)
+                if not rs:  # an empty file: the version has no round
                     s.chain[f.parent.name] = [None] * rounds
                     continue
                 reps, bad = sides_of(rs, cases, rounds)
@@ -311,7 +333,7 @@ def load(
                 continue
             base, cand = read(pdir / "base.jsonl"), read(pdir / "candidate.jsonl")
             s.rounds, s.dropped = pair_rounds(
-                s.id, base, cand, rounds, prices[repo], drop_version_errors
+                s.id, base, cand, rounds, prices[repo], drop_version_errors, by_set
             )
             for tag, rs in ((row["old"], base), (row["new"], cand)):
                 seen[repo, pdir.name, tag] |= {

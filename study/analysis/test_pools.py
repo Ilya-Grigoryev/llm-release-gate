@@ -214,3 +214,75 @@ def test_q3_pairs_night_and_day_by_the_jobs_start_and_reports_the_other_dates():
     out = drift.q3(ps, 3)
     assert out["night_vs_day"]["days"] == 3
     assert out["unpaired_dates"] == {"2026-12-04": {"night": 2, "day": 0}}
+
+
+def test_cases_both_sides_lost_in_every_round_count_as_provider_errors():
+    def recs(drop):
+        out = side_records(drop={(c, t) for c in drop for t in range(5)})
+        for r in out:
+            r["set_hash"] = "S"
+        return out
+
+    lost = ("c8", "c9")  # 20 % of the set, on both sides, in every round
+    by_set = pools.set_cases([])
+    by_set["S"] = set(CASES)
+    rounds, why = pools.pair_rounds("s", recs(lost), recs(lost), 5, {}, by_set=by_set)
+    assert why == "0 of 5 rounds kept"
+    rounds, why = pools.pair_rounds(
+        "s", recs(lost), recs(lost), 5, {}
+    )  # without the set: unseen
+    assert why is None and len(rounds) == 5
+
+
+def test_an_unreadable_meta_json_is_reported(tmp_path):
+    import json
+
+    from analysis import drift
+
+    (tmp_path / "apps/workbench-support").mkdir(parents=True)
+    (tmp_path / "apps/workbench-support/prices.yaml").write_text("m: [1, 1]\n")
+    job = tmp_path / "drift/workbench-support/7"
+    (job / "drift-7-1").mkdir(parents=True)
+    (job / "run.json").write_text(
+        json.dumps({"event": "schedule", "run_started_at": "2026-12-03T11:00:00Z"})
+    )
+    (job / "drift-7-1" / "meta.json").write_text("[1, 2]")  # JSON, but not an object
+    _, dropped = drift.load_drift(tmp_path / "drift", tmp_path / "apps")
+    assert [p.dropped for p in dropped] == ["meta.json unreadable"]
+    assert dropped[0].start > 0
+
+
+def test_worst_jobs_against_all_jobs_with_a_bootstrap_over_days():
+    import random
+
+    from analysis import drift
+    from analysis.rules import Decision
+
+    def pair(i, day):
+        return drift.Pair(f"j{i}", "change", 1.7e9 + day * 86400 + i, [], 5, 5)
+
+    every = [pair(i, i // 2) for i in range(8)]  # 4 days, 2 jobs each
+    ds = {
+        p.job: {"AgentiCI": Decision("AgentiCI", "pass" if i < 3 else "block", "", 5, 1.0, ())}
+        for i, p in enumerate(every)
+    }  # fmt: skip
+    out = drift.worst_against_all(every[:3], every, ds, "pass", 50, random.Random(1))
+    row = out["AgentiCI"]
+    assert row["worst"] == 1.0 and row["all"] == 3 / 8
+    lo, hi = row["difference_interval"]
+    assert lo <= 5 / 8 <= hi
+
+
+def test_job_cost_reads_one_pair_not_the_whole_job():
+    from analysis import drift
+
+    def pair(kind):
+        rounds, _ = pools.pair_rounds(
+            kind, side_records(), side_records(), 5, {"m": (1, 1)}
+        )
+        return drift.Pair("job1", kind, 1.7e9, rounds, 5, 5)
+
+    one = drift.job_cost([pair("same")])
+    two = drift.job_cost([pair("same"), pair("change")])
+    assert one["cost_mean"] == two["cost_mean"] and two["pairs"] == 2
+    assert two["two_jobs"]["cost"] == 2 * one["cost_mean"]

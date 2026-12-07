@@ -17,13 +17,18 @@ committed; `--workers` sets the processes (default 2: the server has 3.8 GB). In
 dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv`, and each application's
 `prices.yaml` in `../apps/`.
 
+**Not built yet** (each waits on a decision of the author, so the freeze does not hide them): Experiment 2's F part
+(the gate's verdicts on F's pull requests and the replayed rules) and F in Experiment 5's estimate error, since F's
+pool was cut (`../../NEEDS-ME.md`, M-104); Experiment 8's January calibration and its confirmation, which as registered
+would take years on this server and need a deviation (M-107). `exp5` covers A–E.
+
 ## Output
 
 | File | Registered as |
 |---|---|
-| `tables/table9a_false_pass.csv` | Table 9a: false passes per rule and setting, with x/M over disjoint decisions and the boundary bin |
+| `tables/table9a_false_pass.csv` | Table 9a: false passes per rule and setting with the Monte Carlo SE, x/M over disjoint decisions and the boundary bin |
 | `tables/table9a_sensitivity.csv` | The sensitivity analyses of "Simulator": independent rounds, resampled cases, version errors dropped (reported, never used to confirm) |
-| `tables/exp3_detection.csv` | Fig. 3's points: block, pass, undecided per change and rule; which rule blocked; rounds and cost |
+| `tables/exp3_detection.csv` | Fig. 3's points: block, pass, undecided per change and rule with their Monte Carlo SEs; which rule blocked; rounds and cost |
 | `tables/table9b_pools.csv`, `tables/table9b_aa_b5.csv` | Table 9b, pool part: false blocks on the A/A pools at the full budget; the simulated user's and two calls' cells, one decision per A/A session at B = 5 (both descriptive) |
 | `tables/exp3_bins.csv`, `tables/exp5_bins.csv` | Fig. 3's and Experiment 5's size bins: every change weighted equally, with the number of changes per cell |
 | `tables/exp4_cost_rounds.csv` | Fig. 4's numbers: median and mean cost, rounds and time per decision, detection |
@@ -35,7 +40,9 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 | `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
 | `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
 | `results.json` → `drift_dropped`, `drift_unpriced_records`, `unpriced_records` | Dropped drift pairs and jobs with their start times and reasons; records whose model has no price |
-| `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9 |
+| `results.json` → `drift_jobs` | Per repository: jobs registered (84, 84, 12), slots up to the latest job GitHub created, jobs started; a slot GitHub never started leaves no trace otherwise |
+| `results.json` → `changes` | Per pool: sessions, rounds, c̄_pair, the true effect with a 95 % interval over whole sessions (C's reference), version errors per side |
+| `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, the cost of a stricter unit, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9, S05's effect over its drift-job runs beside B's |
 | `figures/fig3_detection.png`, `fig5_series_*.png`, `fig6_gap.png` | Figs. 3, 5b, 6 |
 | `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E with B's parameters (once, after 2 and 3 on A–D are committed): verdicts and replicated / contradicted / not replicated |
 | `MANIFEST.txt` | sha256 of every file |
@@ -83,14 +90,32 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
   form for `mean`); `test_synthetic.py` checks that each shape hits μ.
 - **Classes and size bins** read one size per change, `-100 × Δ` rounded to 9 digits, so a break of exactly 5 points
   is worse than δ and falls in the boundary bin.
+- **A side's start** is its earliest `timestamp − wall_s`, the start of its first case run; drift-job.md names the
+  earliest `timestamp`, which is that case run's end, seconds to minutes later.
 - **A job's start:** its earliest record over all its pairs. Its UTC date is the day in every question, and its hour
-  the time of day in Q1's variance split and in Q3 (night: 18:00 to 06:00 UTC). The jobs start 7 to 9 hours after their cron slot
-  (`../deviations.md`, 30.11.), so clock time and slot differ.
+  the time of day in Q1's variance split and in Q3 (night: 18:00 to 06:00 UTC). GitHub starts the jobs hours after
+  their cron slot (7 to 9 hours in late November, `../deviations.md`, 30.11.; later up to more than a day), so clock
+  time and slot differ (M-109).
 - **Q3's night against afternoon:** a date is paired only when it has exactly one job of each class; the other dates
   are reported (`unpaired_dates`), never overwritten.
 - **Q3's jumps:** with MAD = 0 the mean absolute deviation takes its place in 3 × 1.4826 × MAD.
+- **Q1's cost of a stricter unit** reads one pair (both versions, its rounds), the size of a decision's job; a drift
+  job runs two pairs one after the other. Per decision: runs from two jobs cost 2 × a pair's money and minutes; the job as
+  the unit costs K_pass × that, one pair per job.
+- **Q4 and Table 9b at B = 5** stop every rule at 5 rounds without a money limit, the drift job's and B's A/A cells
+  alike; a limit of 5.5 · c̄ would only stop earlier when rounds cost more than the mean.
+- **Q4 apart** pairs side b of one unchanged pair with side c of another job's unchanged pair; the bin [0, 0.5) is the
+  change pair's old side against the unchanged pair of the same job, at its measured gap. Undecided shares are reported
+  per bin. The validity window is the largest measured gap in the last safe bin.
+- **Experiment 9** gives the worst jobs against all jobs, with a bootstrap over days, for false blocks on the unchanged
+  pair and, if S05 is worse than δ over its drift-job runs, for false passes on its pair (worst jobs among the 42 that
+  carry it, ranked by the unchanged pair's mean); R03's pair is described the same way for every outcome.
+- **The cases of a pair** are those of its test set (every case recorded under its `set_hash`), so a case both sides
+  lost in every repetition still counts as a provider error.
 - **The chain (Experiment 7)** evaluates (a) and (b) on the same draw per ordering, so (b) never merges a later
-  version than (a); it reports the true effect of the last merged version against V0 and the share over δ.
+  version than (a); it reports the true effect of the last merged version against V0 and the share over δ. Its
+  bootstrap over D's sessions runs n / 10 orderings per resample (100 at the registered 1 000), to keep it to hours.
+- **Size bins of Experiment 4** in which FS-n* costs less weigh every change equally on both sides.
 - **Records whose model has no price** count $0 and are reported (`results.json` → `unpriced_records`).
 - **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
   hidden.
