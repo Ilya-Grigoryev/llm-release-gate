@@ -52,6 +52,6 @@ Each entry: date, which pre-registration, what changed, why, and whether data ha
   reviewer (T-116, round 10) found it. The value is not repeated here or elsewhere.
 - **Consequence.** One count of changes by size class was seen; no score, rate, verdict or per-change value. The rules
   of Experiments 2–10 were fixed before (24.11.); the analysis code changes since then followed reviewers' findings
-  against the plan's text, none of which used this count. From commit after `bfbfb46` the log prints the number of
+  against the plan's text, none of which used this count. From `ce959f2` on the log prints the number of
   changes handed in instead, and the README states which log lines are allowed.
 - **Data looked at.** That one count.
