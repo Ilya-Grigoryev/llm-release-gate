@@ -89,6 +89,11 @@ def main(argv: list[str] | None = None) -> int:
         help="share of Experiment 8's decisions (1 = registered)",
     )
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument(
+        "--main",
+        type=Path,
+        help="results.json of the committed main analysis, for Experiment 10 run on its own (--only 10)",
+    )
     a = ap.parse_args(argv)
     only = set(a.only.split(","))
     out = a.out
@@ -351,18 +356,26 @@ def main(argv: list[str] | None = None) -> int:
             by_e: dict[str, list] = {}
             for key, res in done.items():
                 by_e.setdefault(ch_e[key].setting, []).append(res)
+            names_e = sorted(
+                {n for rs in by_e.values() for r in rs for o in r.orderings for n in o}
+            )
             write_csv(
-                out / "tables/exp10_table9a.csv",
-                experiments.table_9a(by_e, results.get("rules", [])),
+                out / "tables/exp10_table9a.csv", experiments.table_9a(by_e, names_e)
             )
             write_csv(
                 out / "tables/exp10_table9b.csv",
-                experiments.table_9b_pools(by_e, results.get("rules", [])),
+                experiments.table_9b_pools(by_e, names_e),
             )
             held = {s: experiments.confirm_bound(rs) for s, rs in by_e.items()}
             results["exp10"] = {
                 "verdicts": held,
-                "replication": experiments.replication(results.get("exp3", {}), held),
+                "replication": experiments.replication(
+                    results.get("exp3")
+                    or (
+                        json.loads(a.main.read_text()).get("exp3", {}) if a.main else {}
+                    ),
+                    held,
+                ),
             }
             log(a.blind, f"exp 10: {len(done)} pools of E")
         else:

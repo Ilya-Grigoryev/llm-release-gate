@@ -6,6 +6,7 @@ planning of rounds within a money limit (gate.plan); only the loop that buys rou
 mean.py is unchanged since the freeze tag v0.1.0-dev.22, and criterion.whole_runs too (README.md).
 """
 
+import hashlib
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -80,8 +81,14 @@ def check_runs(rounds: Sequence[Round]) -> tuple[dict, dict]:
 _checks_cache: dict = {}
 
 
-def _content(side: Side) -> tuple:
-    return tuple(sorted(side.hits.items(), key=lambda kv: (kv[0], str(kv[1]))))
+def _digest(side: Side) -> bytes:
+    """A 16-byte digest of a side's check results, computed once per side: the cache key stays small."""
+    d = side.__dict__.get("_digest")
+    if d is None:
+        items = sorted((k, str(v)) for k, v in side.hits.items())
+        d = hashlib.blake2b(repr(items).encode(), digest_size=16).digest()
+        object.__setattr__(side, "_digest", d)
+    return d
 
 
 def checks(rounds: Sequence[Round], alpha: float) -> bool:
@@ -89,9 +96,10 @@ def checks(rounds: Sequence[Round], alpha: float) -> bool:
     whole runs, so it does not depend on which round is which: the rounds go in a canonical order (session, repetition),
     which makes the verdict a function of the set of rounds; with more than 2000 splits the gate draws random ones with
     seed 0 over positions, and the canonical order fixes them too. The cache is keyed by the rounds' results, not their
-    names: the chain's version pairs and the sensitivity analyses reuse the names with other content."""
+    names: the chain's version pairs and the sensitivity analyses reuse the names with other content. The key holds a
+    digest of each side's results, so the cache stays small."""
     rounds = sorted(rounds[: criterion.MAX_RUNS], key=lambda r: (r.session, r.index))
-    key = (tuple((_content(r.base), _content(r.cand)) for r in rounds), alpha)
+    key = (tuple((_digest(r.base), _digest(r.cand)) for r in rounds), alpha)
     if key not in _checks_cache:
         b, c = check_runs(rounds)
         _checks_cache[key] = (
@@ -118,7 +126,7 @@ def agentici(
     limit = INF if p.limit is None else p.limit
     if steps is None:
         steps = mean.capitals(ys(seq[:cap]), (1 - p.delta) / 2, p.alpha_mean)
-    bought, spent = 0, 0.0
+    bought, spent, blocked = 0, 0.0, None
     while True:
         n = plan(
             bought,
@@ -140,7 +148,9 @@ def agentici(
             # as the gate: before K_c the verdict is inconclusive; from K_c on, mean.decide's first look (from run 2)
             # at which a side crossed decides, and the checks, read once on rounds 1..K_c, block whatever the mean did
             outcome, _ = mean.first(steps[:bought], p.alpha_mean, 2)
-            if checks(seq[: p.k_c], p.alpha_checks):
+            if blocked is None:  # read once, on rounds 1..K_c
+                blocked = checks(seq[: p.k_c], p.alpha_checks)
+            if blocked:
                 by = "both" if outcome == "block" else "checks"
                 return Decision(name, "block", by, bought, spent, touched(seq[:bought]))
             if outcome != "inconclusive":

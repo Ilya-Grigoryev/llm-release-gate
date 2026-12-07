@@ -69,3 +69,15 @@ def test_the_time_model_counts_rounds_per_session():
 def test_a_session_has_a_wall_time():
     s = Session("s", "B", "solo", "S01", "r", [], start=10.0, end=70.0)
     assert s.wall == 60.0
+
+
+def test_the_check_cache_key_stays_small():
+    import pickle
+
+    rules._checks_cache.clear()
+    many = [f"c{i}" for i in range(53)]
+    rules.checks([Round("s", t, side(many), side(many)) for t in range(5)], 0.025)
+    (key,) = rules._checks_cache
+    assert (
+        len(pickle.dumps(key)) < 1000
+    )  # a digest per side, not the results themselves

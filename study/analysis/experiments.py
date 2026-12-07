@@ -499,7 +499,7 @@ def experiment_4(
     rng = random.Random(seed + 4)
     pools = {c.key: c.sessions for c in changes}
     by_key = {c.key: c for c in changes}
-    ratios, gaps = [], []
+    ratios, gaps, skipped = [], [], 0
     for _ in range(boot):
         sample = simulate.resample(pools, rng)
         rows = []
@@ -534,15 +534,31 @@ def experiment_4(
             }
             for n in range(2, b + 1)
         }
+        fb = cur[b]
+        if any(math.isnan(x) for x in (ab, ap, fb["block_worse"], fb["pass_harmless"])):
+            skipped += 1  # the resample drew no change worse than delta, or none clearly harmless
+            continue
         nn = n_star(cur, ab, ap)
-        ac = [d.cost for _, a, _ in rows for d in a if not d.pool_end]
+
+        def mean_cost(ds_per_change):
+            """Every change weighted equally, as the point estimate over the orderings."""
+            xs = [
+                statistics.fmean(c)
+                for c in (
+                    [d.cost for d in ds if not d.pool_end] for ds in ds_per_change
+                )
+                if c
+            ]
+            return statistics.fmean(xs) if xs else math.nan
+
+        ac = mean_cost([a for _, a, _ in rows])
         if nn is not None:
-            fc = [d.cost for _, _, f in rows for d in f[nn] if not d.pool_end]
-            if ac and fc and statistics.fmean(fc) > 0:
-                ratios.append(statistics.fmean(ac) / statistics.fmean(fc))
-        fb = cur[b]  # the quality gap over FS-B is defined in every resample
+            fc = mean_cost([f[nn] for _, _, f in rows])
+            if not math.isnan(ac) and fc and not math.isnan(fc):
+                ratios.append(ac / fc)
         gaps.append(max(ab - fb["block_worse"], ap - fb["pass_harmless"]))
     out["resamples"] = boot
+    out["resamples_skipped"] = skipped
     out["resamples_with_n_star"] = len(ratios)
     out["gap"] = max(
         a_block - curves[b]["block_worse"], a_pass - curves[b]["pass_harmless"]
@@ -909,8 +925,13 @@ def chain(
 
 
 def pair_list(order, a, b, pair, rng) -> list[Round]:
-    seq = []
+    seq, seen = [], set()
     for s in order:
+        if (
+            s.id in seen
+        ):  # a session copy (bootstrap) already in this decision is skipped
+            continue
+        seen.add(s.id)
         rs = pair(s, a, b).rounds
         rng.shuffle(rs)
         seq += rs
