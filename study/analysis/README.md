@@ -21,7 +21,10 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 | `tables/table9a_false_pass.csv` | Table 9a: false passes per rule and setting, with x/M over disjoint decisions and the boundary bin |
 | `tables/table9a_sensitivity.csv` | The sensitivity analyses of "Simulator": independent rounds, resampled cases, version errors dropped (reported, never used to confirm) |
 | `tables/exp3_detection.csv` | Fig. 3's points: block, pass, undecided per change and rule; which rule blocked; rounds and cost |
-| `tables/table9b_pools.csv` | Table 9b, pool part: false blocks on the A/A pools at the full budget (descriptive) |
+| `tables/table9b_pools.csv`, `tables/table9b_aa_b5.csv` | Table 9b, pool part: false blocks on the A/A pools at the full budget; the simulated user's and two calls' cells, one decision per A/A session at B = 5 (both descriptive) |
+| `tables/exp3_bins.csv`, `tables/exp5_bins.csv` | Fig. 3's and Experiment 5's size bins: every change weighted equally, with the number of changes per cell |
+| `tables/exp4_cost_rounds.csv` | Fig. 4's numbers: median and mean cost, rounds and time per decision, detection |
+| `results.json` → `validation` | "Validation before use": on the runs of 03.11. and 15.11.2026, AgentiCI's verdict, round and capitals against the gate's own path (`validate.py`) |
 | `results.json` → `exp3` | Experiment 3's verdict on AgentiCI's bound per setting (refuted / at its level / undetermined) |
 | `results.json` → `exp4`, `figures/fig4_cost_detection.png` | Experiment 4: FS-n for n = 2..B, n*, the cost ratio with its bootstrap interval, the verdict |
 | `tables/exp5_undecided.csv`, `results.json` → `exp5` | Experiment 5: undecided shares with L_team, the second budget, the error of the cost estimate, spending over the limit |
@@ -30,7 +33,7 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 | `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
 | `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9 |
 | `figures/fig3_detection.png`, `fig5_series_*.png`, `fig6_gap.png` | Figs. 3, 5b, 6 |
-| `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E (once, after 2 and 3 on A–D are committed) |
+| `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E with B's parameters (once, after 2 and 3 on A–D are committed): verdicts and replicated / contradicted / not replicated |
 | `MANIFEST.txt` | sha256 of every file |
 
 ## Modules
@@ -44,6 +47,7 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 | `drift.py` | data set A: Experiments 1, 2 (Q4) and 9 |
 | `synthetic.py` | Experiment 8 |
 | `stats.py` | Clopper–Pearson, Wilson, percentile intervals |
+| `validate.py` | validation before use on the runs of 03.11. and 15.11.2026 |
 
 ## Choices made in the code (not in the plan)
 
@@ -54,8 +58,11 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 - **As the gate decides.** Before K_c the verdict is inconclusive; from K_c on, the rule on the mean decides at the first
   look from run 2 at which a side crossed (`mean.decide`, `min_runs=2`), and the checks, read once on rounds 1..K_c, block
   whatever the mean did.
+- **The time model** of "Definitions" gives every decision a time: per session it uses, the session's wall time × rounds
+  used from it / 5.
 - **The rule on checks in canonical order.** The test splits whole runs, so its verdict does not depend on which round is
-  which; the rounds are passed in the order (session, repetition), which lets the verdict be cached per set of rounds.
+  which; the rounds are passed in the order (session, repetition), which lets the verdict be cached per set of rounds; the cache is keyed by the rounds' results, since the chain and
+  the sensitivity analyses reuse round names with other content.
   With more than 2 000 splits the gate's random splits (seed 0) are drawn over positions, and the canonical order fixes
   them too.
 - **Experiment 8's rule on checks** is vectorised for complete runs; `test_synthetic.py` checks it against

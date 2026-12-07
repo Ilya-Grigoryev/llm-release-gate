@@ -53,6 +53,7 @@ class Decision:
     rounds: int  # rounds used (of each version)
     cost: float  # USD of the rounds used, as the rule spends it
     sessions: tuple[str, ...]  # sessions the decision touched, in order
+    time: float = 0.0  # seconds, by the time model of "Definitions" (set by the caller)
 
     @property
     def pool_end(self) -> bool:
@@ -79,13 +80,18 @@ def check_runs(rounds: Sequence[Round]) -> tuple[dict, dict]:
 _checks_cache: dict = {}
 
 
+def _content(side: Side) -> tuple:
+    return tuple(sorted(side.hits.items(), key=lambda kv: (kv[0], str(kv[1]))))
+
+
 def checks(rounds: Sequence[Round], alpha: float) -> bool:
     """Whether the rule on checks blocks on these rounds (its first MAX_RUNS runs of each version). The test splits
     whole runs, so it does not depend on which round is which: the rounds go in a canonical order (session, repetition),
-    which makes the verdict a function of the set of rounds and lets it be cached; with more than 2000 splits the gate
-    draws random ones with seed 0 over positions, and the canonical order fixes them too."""
+    which makes the verdict a function of the set of rounds; with more than 2000 splits the gate draws random ones with
+    seed 0 over positions, and the canonical order fixes them too. The cache is keyed by the rounds' results, not their
+    names: the chain's version pairs and the sensitivity analyses reuse the names with other content."""
     rounds = sorted(rounds[: criterion.MAX_RUNS], key=lambda r: (r.session, r.index))
-    key = (tuple((r.session, r.index) for r in rounds), alpha)
+    key = (tuple((_content(r.base), _content(r.cand)) for r in rounds), alpha)
     if key not in _checks_cache:
         b, c = check_runs(rounds)
         _checks_cache[key] = (
@@ -193,13 +199,14 @@ def fs(seq: Sequence[Round], p: Params, n: int | None = None) -> Decision:
         return Decision(name, "undecided", "pool end", len(seq), 0.0, touched(seq))
     used = seq[:n]
     cost = sum(r.cost for r in used)
-    if n >= p.k_c and checks(used, p.alpha_checks):
-        return Decision(name, "block", "checks", n, cost, touched(used))
     tail = p.alpha / 4
     xb = [trials(r.base, p.aggregate, p.fields) for r in used]
     xc = [trials(r.cand, p.aggregate, p.fields) for r in used]
     lb, ub = clopper_pearson(sum(x for x, _ in xb), sum(t for _, t in xb), tail)
     lc, uc = clopper_pearson(sum(x for x, _ in xc), sum(t for _, t in xc), tail)
+    if n >= p.k_c and checks(used, p.alpha_checks):
+        by = "both" if uc - lb < -p.delta else "checks"
+        return Decision(name, "block", by, n, cost, touched(used))
     if lc - ub > -p.delta:
         return Decision(name, "pass", "mean", n, cost, touched(used))
     if uc - lb < -p.delta:
@@ -257,9 +264,12 @@ def mcnemar(seq: Sequence[Round], p: Params, level: float = 0.05) -> Decision:
 
     def decide(u):
         regress = improve = 0
-        for case in u[0].base.scores:
-            b = {r.base.scores.get(case, 0.0) >= 1 for r in u}
-            c = {r.cand.scores.get(case, 0.0) >= 1 for r in u}
+        cases = set.intersection(*(set(r.base.scores) & set(r.cand.scores) for r in u))
+        for case in sorted(
+            cases
+        ):  # a case dropped from some round is left out, not counted as a failure
+            b = {r.base.scores[case] >= 1 for r in u}
+            c = {r.cand.scores[case] >= 1 for r in u}
             if len(b) == 1 and len(c) == 1:
                 (bb,), (cc,) = b, c
                 regress += bb and not cc

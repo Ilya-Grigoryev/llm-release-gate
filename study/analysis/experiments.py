@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
 from analysis import rules, simulate, stats
-from analysis.pools import ORDER, Round, Session, true_effect
+from analysis.pools import ORDER, Round, Session, matched, true_effect
 from analysis.rules import Decision, Params
 from llm_release_gate import mean
 
@@ -157,8 +157,13 @@ def params(
     )
     if limit == "pair":
         money, cap = (b + 0.5) * ch.c_pair * factor, max(1, round(b * factor))
-    else:  # team: no cap (the gate's own 60 rounds)
-        money, cap = (b + 0.5) * st.c_release * factor, None
+    else:  # team: no cap (the gate's own 60 rounds); for S12 and R09 the release is their old version (Sonnet 5.5)
+        c_rel = (
+            2 * sum(r.base.cost for s in ch.sessions for r in s.rounds) / ch.rounds
+            if (ch.setting, ch.id) in SPECIAL
+            else st.c_release
+        )
+        money, cap = (b + 0.5) * c_rel * factor, None
     return Params(
         delta=delta,
         alpha=alpha,
@@ -189,7 +194,17 @@ def decide_all(
     seq: list[Round], st: Setting, ch: Change, p: Params, rng: random.Random
 ) -> dict[str, Decision]:
     used = {r.session for r in seq[: p.budget or 10]}
-    return rules.all_rules(seq, p, stored_runs(st, ch, rng, used))
+    ds = rules.all_rules(seq, p, stored_runs(st, ch, rng, used))
+    walls = {s.id: s.wall for s in ch.sessions}
+    return {k: replace(d, time=time_of(seq, d, walls)) for k, d in ds.items()}
+
+
+def time_of(seq: Sequence[Round], d: Decision, walls: dict[str, float]) -> float:
+    """The time model of "Definitions": per session the decision uses, its wall time x rounds used from it / 5."""
+    used = defaultdict(int)
+    for r in seq[: d.rounds]:
+        used[r.session] += 1
+    return sum(walls.get(s, 0.0) * n / 5 for s, n in used.items())
 
 
 @dataclass
@@ -346,6 +361,7 @@ def detection_rows(
                         "by_checks": sum(d.why == "checks" for d in ds) / n,
                         "by_both": sum(d.why == "both" for d in ds) / n,
                         "rounds_mean": r.mean_of(rule, "rounds"),
+                        "time_mean_s": r.mean_of(rule, "time"),
                         "cost_mean": r.mean_of(rule, "cost"),
                         "cost_median": statistics.median(
                             [d.cost for d in ds if not d.pool_end] or [math.nan]
@@ -524,10 +540,18 @@ def experiment_4(
             fc = [d.cost for _, _, f in rows for d in f[nn] if not d.pool_end]
             if ac and fc and statistics.fmean(fc) > 0:
                 ratios.append(statistics.fmean(ac) / statistics.fmean(fc))
-        else:
-            fb = cur[b]
-            gaps.append(max(ab - fb["block_worse"], ap - fb["pass_harmless"]))
+        fb = cur[b]  # the quality gap over FS-B is defined in every resample
+        gaps.append(max(ab - fb["block_worse"], ap - fb["pass_harmless"]))
+    out["resamples"] = boot
+    out["resamples_with_n_star"] = len(ratios)
+    out["gap"] = max(
+        a_block - curves[b]["block_worse"], a_pass - curves[b]["pass_harmless"]
+    )
+    out["gap_interval"] = stats.interval(gaps) if gaps else (math.nan, math.nan)
     if ns is not None:
+        out["ratio"] = (
+            a_cost / curves[ns]["cost_mean"] if curves[ns]["cost_mean"] else math.nan
+        )
         lo, hi = stats.interval(ratios) if ratios else (math.nan, math.nan)
         out["ratio_interval"] = (lo, hi)
         out["verdict"] = (
@@ -540,8 +564,7 @@ def experiment_4(
             else "undetermined"
         )
     else:
-        lo, hi = stats.interval(gaps) if gaps else (math.nan, math.nan)
-        out["gap_interval"] = (lo, hi)
+        lo, hi = out["gap_interval"]
         out["verdict"] = "pays off" if lo > 0 else "undetermined"
     # the size bins in which FS-n* costs less
     if ns is not None:
@@ -594,7 +617,7 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
                 second.append(
                     (
                         ch,
-                        more.outcome,
+                        "pool end" if more.pool_end else more.outcome,
                         (more.outcome == "pass" and not ch.worse())
                         or (more.outcome == "block" and ch.worse()),
                     )
@@ -626,14 +649,14 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
         "setting": st.name,
         "rows": rows,
         "second_budget_decides": (
-            sum(o != "undecided" for _, o, _ in second) / len(second)
-            if second
-            else math.nan
+            sum(o in ("pass", "block") for _, o, _ in second)
+            / max(1, sum(o != "pool end" for _, o, _ in second))
         ),
         "second_budget_correct": (
-            sum(c for _, o, c in second if o != "undecided")
-            / max(1, sum(o != "undecided" for _, o, _ in second))
+            sum(c for _, o, c in second if o in ("pass", "block"))
+            / max(1, sum(o in ("pass", "block") for _, o, _ in second))
         ),
+        "second_budget_pool_end": sum(o == "pool end" for _, o, _ in second),
         "second_budget_n": len(second),
         "over_limit_share": share_over,
         "over_limit_by": [
@@ -723,7 +746,6 @@ def sweep(st: Setting, changes: Sequence[Change], n_orderings: int) -> list[dict
                         ch.sessions, n_orderings, simulate.seed_of(ch.position)
                     )
                 ]
-                ds = [d for d in ds if not d.pool_end] or ds
                 share = {
                     o: sum(d.outcome == o for d in ds) / len(ds)
                     for o in ("pass", "block", "undecided")
@@ -732,7 +754,11 @@ def sweep(st: Setting, changes: Sequence[Change], n_orderings: int) -> list[dict
                     fp.append(share["pass"])
                     det.append(share["block"])
                 und.append(share["undecided"])
-                cost.append(statistics.fmean(d.cost for d in ds))
+                cost.append(
+                    statistics.fmean(
+                        [d.cost for d in ds if not d.pool_end] or [math.nan]
+                    )
+                )
             rows.append(
                 {
                     "setting": st.name,
@@ -776,30 +802,44 @@ def retries(
                     ch.sessions, n_orderings, simulate.seed_of(ch.position)
                 )
             )
+            whole = ch.key in ground_truth
             for seq in gen:
-                passed, start, d = False, 0, None
+                passed, done, start = False, False, 0
                 cap, limit = p.budget, p.limit
                 for k in range(4):
-                    if mode == "scratch":
-                        d = rules.agentici(seq[start:], p) if start < len(seq) else None
-                    else:
-                        d = rules.agentici(seq, replace(p, budget=cap, limit=limit))
-                    if d is None or d.pool_end:
-                        break
-                    passed = passed or d.outcome == "pass"
+                    if not done:
+                        if mode == "scratch":
+                            d = (
+                                rules.agentici(seq[start:], p)
+                                if start < len(seq)
+                                else None
+                            )
+                        else:
+                            d = rules.agentici(seq, replace(p, budget=cap, limit=limit))
+                        if d is None or d.pool_end:
+                            done = (
+                                True  # no rounds left for this retry: the state stays
+                            )
+                        else:
+                            passed = d.outcome == "pass"
+                            done = passed or (
+                                mode == "continue" and d.outcome == "block"
+                            )
+                            if mode == "scratch":
+                                used = seq[start : start + d.rounds]
+                                if (
+                                    whole and used
+                                ):  # C pools: the next decision starts at an untouched session
+                                    last = used[-1].session
+                                    start += d.rounds
+                                    while (
+                                        start < len(seq) and seq[start].session == last
+                                    ):
+                                        start += 1
+                                else:
+                                    start += d.rounds
+                            cap, limit = cap + p.budget, limit + p.limit
                     by_k[k].append(passed)
-                    if d.outcome == "pass":
-                        for kk in range(k + 1, 4):
-                            by_k[kk].append(True)
-                        break
-                    if mode == "continue" and d.outcome == "block":
-                        for kk in range(
-                            k + 1, 4
-                        ):  # a block stands: continuing changes nothing
-                            by_k[kk].append(False)
-                        break
-                    start += d.rounds
-                    cap, limit = cap + p.budget, limit + p.limit
         for k in range(4):
             xs = by_k[k]
             rows.append(
@@ -831,10 +871,14 @@ def chain(
 
     def pair(s: Session, a: str, b: str) -> Session:
         rs = [
-            Round(s.id, t, s.chain[a][t], s.chain[b][t])
+            r
             for t in range(len(s.chain[a]))
-            if s.chain[a][t] is not None and s.chain[b][t] is not None
+            if s.chain[a][t] is not None
+            and s.chain[b][t] is not None
+            and (r := matched(f"{s.id}:{a}>{b}", t, s.chain[a][t], s.chain[b][t]))
+            is not None
         ]
+
         return Session(
             s.id, s.data, s.setting, f"{a}->{b}", s.run, rs, start=s.start, end=s.end
         )
@@ -989,7 +1033,19 @@ def experiment_6_boot(
             return (p_ - a) / n if n else math.nan
 
         point = diff(mine)
-        draws = [diff(simulate.resample(mine, rng)) for _ in range(boot)]
+
+        def draw(mine=mine, rng=rng):
+            if (
+                st.name == "tel"
+            ):  # B = R: a decision can need every session; only the changes are resampled
+                keys = list(mine)
+                return {
+                    (k, i): mine[k]
+                    for i, k in enumerate(rng.choice(keys) for _ in keys)
+                }
+            return simulate.resample(mine, rng)
+
+        draws = [diff(draw()) for _ in range(boot)]
         draws = [x for x in draws if not math.isnan(x)]
         rows.append(
             {
@@ -1018,3 +1074,112 @@ def chain_boot(
         "gap_interval": stats.interval(gaps) if gaps else (math.nan, math.nan),
         "resamples": len(gaps),
     }
+
+
+def bin_rows(
+    rows: list[dict], keys: Sequence[str], values: Sequence[str]
+) -> list[dict]:
+    """Per (keys..., size bin): the mean of each value over the changes in the bin, every change weighted equally, with
+    the number of changes the cell rests on (Fig. 3's and Experiment 5's size bins)."""
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(*(r[k] for k in keys), r["bin"])].append(r)
+    out = []
+    for key, rs in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        row = dict(zip((*keys, "bin"), key, strict=True))
+        row["changes"] = len(rs)
+        for v in values:
+            xs = [
+                r[v] for r in rs if not (isinstance(r[v], float) and math.isnan(r[v]))
+            ]
+            row[v] = statistics.fmean(xs) if xs else math.nan
+        out.append(row)
+    return out
+
+
+def table_9b_aa_b5(
+    settings: dict[str, Setting], changes: dict[str, Change]
+) -> list[dict]:
+    """Experiment 2: the simulated user and receipts with two calls are not in the drift job; their Table 9b cells come
+    from the 4 A/A sessions of B, one decision per session at B = 5 (descriptive)."""
+    rows = []
+    for name in ("chat", "rc2"):
+        ch = changes.get(f"{name}/AA")
+        if ch is None:
+            continue
+        st = settings[name]
+        p = replace(params(st, ch), budget=5, limit=(5 + 0.5) * ch.c_pair)
+        rng = random.Random(simulate.SEED + 2)
+        per_rule = defaultdict(list)
+        for s in ch.sessions:
+            seq = sorted(s.rounds, key=lambda r: r.index)
+            for rule, d in decide_all(seq, st, ch, p, rng).items():
+                per_rule[rule].append(d.outcome == "block")
+        for rule, xs in sorted(per_rule.items()):
+            lo, hi = stats.wilson(sum(xs), len(xs))
+            rows.append(
+                {
+                    "setting": name,
+                    "rule": rule,
+                    "false_block": sum(xs) / len(xs),
+                    "x": sum(xs),
+                    "n": len(xs),
+                    "wilson_low": lo,
+                    "wilson_high": hi,
+                    "note": "descriptive: one decision per A/A session of B at B = 5",
+                }
+            )
+    return rows
+
+
+def cost_rounds_rows(results_by_setting: dict[str, list[Result]]) -> list[dict]:
+    """Fig. 4's numbers per setting and rule: median and mean cost and rounds per decision, and detection over the
+    changes worse than delta."""
+    rows = []
+    for setting, rs in sorted(results_by_setting.items()):
+        changes_ = [r for r in rs if r.change.id != "AA"]
+        names = sorted({n for r in changes_ for o in r.orderings for n in o})
+        for n in names:
+            ds = [
+                o[n]
+                for r in changes_
+                for o in r.orderings
+                if n in o and not o[n].pool_end
+            ]
+            worse = [r.share(n, "block") for r in changes_ if r.change.worse()]
+            if not ds:
+                continue
+            rows.append(
+                {
+                    "setting": setting,
+                    "rule": n,
+                    "cost_median": statistics.median(d.cost for d in ds),
+                    "cost_mean": statistics.fmean(d.cost for d in ds),
+                    "rounds_median": statistics.median(d.rounds for d in ds),
+                    "rounds_mean": statistics.fmean(d.rounds for d in ds),
+                    "time_mean_s": statistics.fmean(d.time for d in ds),
+                    "detection_worse": statistics.fmean(worse) if worse else math.nan,
+                    "changes": len(changes_),
+                }
+            )
+    return rows
+
+
+def replication(main: dict[str, str], held_out: dict[str, str]) -> dict[str, str]:
+    """Experiment 10's outcome per setting for Experiment 3's verdict: replicated, contradicted, not replicated
+    (underpowered); with an undetermined main verdict both are reported and no replication is claimed."""
+    decisive = {"refuted", "at its level"}
+    out = {}
+    for s, v in main.items():
+        e = held_out.get(s)
+        if e is None:
+            out[s] = "no held-out data"
+        elif v not in decisive:
+            out[s] = f"main {v}, held-out {e}: no replication claimed"
+        elif e == v:
+            out[s] = "replicated"
+        elif e in decisive:
+            out[s] = "contradicted"
+        else:
+            out[s] = "not replicated (underpowered)"
+    return out

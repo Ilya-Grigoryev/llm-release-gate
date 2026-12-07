@@ -20,7 +20,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from analysis import drift, experiments, pools, rules, simulate, synthetic
+from analysis import drift, experiments, pools, rules, simulate, synthetic, validate
 from analysis.experiments import ALPHA, DELTA
 
 HERE = Path(__file__).resolve().parents[2]
@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apps", type=Path, default=HERE.parent / "apps")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--blind", action="store_true")
-    ap.add_argument("--only", default="2,3,4,5,6,7,8,10,drift")
+    ap.add_argument("--only", default="validate,2,3,4,5,6,7,8,10,drift")
     ap.add_argument("--orderings", type=int, default=simulate.ORDERINGS)
     ap.add_argument("--boot", type=int, default=2000)
     ap.add_argument(
@@ -109,7 +109,10 @@ def main(argv: list[str] | None = None) -> int:
     }
     log(a.blind, f"sessions: {len(sessions)} recorded, {len(kept)} kept")
 
-    pairs = drift.load_drift(a.drift, a.apps) if a.drift.is_dir() else {}
+    pairs, dropped_pairs = (
+        drift.load_drift(a.drift, a.apps) if a.drift.is_dir() else ({}, [])
+    )
+    results["drift_dropped"] = [f"{p.job}/{p.kind}: {p.dropped}" for p in dropped_pairs]
     c_release = {}
     for repo, ps in pairs.items():
         c = drift.release_round_cost(ps, UNTIL_C_RELEASE)
@@ -120,6 +123,13 @@ def main(argv: list[str] | None = None) -> int:
         f"drift: {sum(len(v) for v in pairs.values())} pairs in {len(pairs)} repositories",
     )
 
+    if "validate" in only:
+        v = validate.run(a.runs.parent, a.apps)
+        results["validation"] = v
+        log(
+            a.blind,
+            f"validation: {v['clean_all_equal']} of {v['clean']} clean pairs equal ({v['pairs']} pairs)",
+        )
     main_pools = pools.pools(sessions, "BC")
     settings, changes = experiments.build(main_pools, c_release)
     results["settings"] = {
@@ -170,6 +180,14 @@ def main(argv: list[str] | None = None) -> int:
         write_csv(out / "tables/table9a_false_pass.csv", t9a)
         det = experiments.detection_rows(by_setting, results["rules"])
         write_csv(out / "tables/exp3_detection.csv", det)
+        write_csv(
+            out / "tables/exp3_bins.csv",
+            experiments.bin_rows(
+                det,
+                ("setting", "rule"),
+                ("block", "pass", "undecided", "cost_mean", "rounds_mean"),
+            ),
+        )
         results["exp3"] = {
             s: experiments.confirm_bound(rs) for s, rs in by_setting.items()
         }
@@ -190,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     if "2" in only:
         t9b = experiments.table_9b_pools(by_setting, results["rules"])
         write_csv(out / "tables/table9b_pools.csv", t9b)
+        write_csv(
+            out / "tables/table9b_aa_b5.csv",
+            experiments.table_9b_aa_b5(settings, changes),
+        )
         log(a.blind, f"exp 2 (pools): {len(t9b)} rows")
     if "4" in only:
         results["exp4"] = {
@@ -197,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
             for s, rs in by_setting.items()
         }
         figure_4(out / "figures", by_setting)
+        write_csv(
+            out / "tables/exp4_cost_rounds.csv",
+            experiments.cost_rounds_rows(by_setting),
+        )
         log(a.blind, f"exp 4: {len(results['exp4'])} settings")
     if "5" in only:
         e5 = {s: experiments.experiment_5(settings[s], [c for c in changes.values() if c.setting == s], a.orderings)
@@ -216,9 +242,13 @@ def main(argv: list[str] | None = None) -> int:
                 "p95": experiments.stats.percentile(errs, 0.95),
             }
         }
+        e5_rows = [r for e in e5.values() for r in e["rows"]]
+        write_csv(out / "tables/exp5_undecided.csv", e5_rows)
         write_csv(
-            out / "tables/exp5_undecided.csv",
-            [r for e in e5.values() for r in e["rows"]],
+            out / "tables/exp5_bins.csv",
+            experiments.bin_rows(
+                e5_rows, ("setting",), ("undecided", "rounds_mean", "cost_mean")
+            ),
         )
         log(
             a.blind,
@@ -275,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
                 "complete": sum(x.complete for x in ps),
                 "hashes": drift.hash_report(ps),
                 "q1": drift.q1(ps),
-                "job_cost_and_minutes": drift.job_cost(ps),
+                "job_cost_and_minutes": drift.job_cost(ps, st.k_pass() if st else 5),
+                "descriptive": s == "tel",
                 "design_effect": drift.design_effect(ps),
                 "variance_split": drift.variance_split(
                     ps, with_day=s != "tel", boot=a.boot
@@ -284,9 +315,17 @@ def main(argv: list[str] | None = None) -> int:
                 "q3": drift.q3(ps, 10 if s == "tel" else 3),
                 "q4": drift.q4(ps, p, s, a.boot),
                 "exp9": drift.experiment_9(
-                    ps, p, drift.change_effect(ps) if s == "solo" else None, a.boot
+                    ps,
+                    p,
+                    drift.change_effect(ps) if s == "solo" else None,
+                    a.boot,
+                    describe_change=s == "rc1",
                 ),
             }
+            if (
+                s == "tel"
+            ):  # 12 jobs: reported descriptively throughout (drift-job.md, "Analysis")
+                res["q1"]["verdict"] = f"descriptive ({res['q1'].get('verdict')})"
             results["drift"][repo] = res
             figure_5(out / "figures", repo, res["q3"])
         figure_6(out / "figures", results["drift"])
@@ -300,8 +339,13 @@ def main(argv: list[str] | None = None) -> int:
     if "10" in only:
         e_pools = pools.pools(sessions, "E")
         if e_pools:
-            st_e, ch_e = experiments.build(e_pools, c_release)
-            jobs = [(st_e[c.setting], c, a.orderings) for c in ch_e.values()]
+            _st_e, ch_e = experiments.build(e_pools, c_release)
+            # the same rules, parameters and criteria: tau, c_release and the stored release come from B
+            jobs = [
+                (settings[c.setting], c, a.orderings)
+                for c in ch_e.values()
+                if c.setting in settings
+            ]
             with ProcessPoolExecutor(a.workers) as ex:
                 done = dict(ex.map(_run_change, jobs))
             by_e: dict[str, list] = {}
@@ -315,8 +359,10 @@ def main(argv: list[str] | None = None) -> int:
                 out / "tables/exp10_table9b.csv",
                 experiments.table_9b_pools(by_e, results.get("rules", [])),
             )
+            held = {s: experiments.confirm_bound(rs) for s, rs in by_e.items()}
             results["exp10"] = {
-                s: experiments.confirm_bound(rs) for s, rs in by_e.items()
+                "verdicts": held,
+                "replication": experiments.replication(results.get("exp3", {}), held),
             }
             log(a.blind, f"exp 10: {len(done)} pools of E")
         else:
@@ -409,6 +455,7 @@ def experiment_8(kept: list[pools.Session], settings: dict, a) -> dict:
             "verdicts": synthetic.verdicts({((c.sigma_r, c.sigma_j, c.r), m, sh): v for (c, m, sh), v in primary.items()},
                                            DELTA, ALPHA, n_big),
             "checks": len(rel.q),
+            "descriptive": s == "tel",
         }  # fmt: skip
     return out
 

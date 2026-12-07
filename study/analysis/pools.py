@@ -13,7 +13,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -93,6 +93,22 @@ class Session:
     @property
     def wall(self) -> float:
         return self.end - self.start
+
+
+def restrict(x: Side, cases: set[str]) -> Side:
+    """The side over `cases` only: both sides of a comparison must score the same cases."""
+    return replace(
+        x,
+        scores={c: v for c, v in x.scores.items() if c in cases},
+        hits={k: v for k, v in x.hits.items() if k[0] in cases},
+        fields={c: v for c, v in x.fields.items() if c in cases},
+    )
+
+
+def matched(name: str, t: int, b: Side, c: Side) -> Round | None:
+    """A round of two sides over the cases both scored; None if they share none."""
+    common = b.scores.keys() & c.scores.keys()
+    return Round(name, t, restrict(b, common), restrict(c, common)) if common else None
 
 
 def _ts(r: dict) -> tuple[float, float]:
@@ -279,7 +295,7 @@ def load(
                 seen[repo, pdir.name, tag] |= {
                     r["config_hash"] for r in rs if r.get("config_hash")
                 }
-            if not s.dropped and row["old"] == row["new"] and models_differ(base, cand):
+            if not s.dropped and models_differ(base, cand):
                 s.dropped = "the provider reported different models"
             if (
                 not s.dropped
@@ -294,6 +310,15 @@ def load(
             hashes[tag].update(hs)
         out.append(s)
         tags_seen.append(seen)
+    seen_ids = defaultdict(int)
+    for s in out:
+        seen_ids[s.id] += 1
+    for s in (
+        out
+    ):  # one id recorded twice (dropped, then again): the copies stay distinct sessions
+        if seen_ids[s.id] > 1:
+            s.id = f"{s.id}@{s.run}"
+            s.rounds = [replace(r, session=s.id) for r in s.rounds]
     # a tag shows one config hash over all its sessions (the dispatcher's rule): a session with another one is dropped
     canon = {tag: c.most_common(1)[0][0] for tag, c in hashes.items()}
     for s, seen in zip(out, tags_seen):
