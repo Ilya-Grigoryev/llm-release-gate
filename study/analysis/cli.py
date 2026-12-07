@@ -215,7 +215,16 @@ def main(argv: list[str] | None = None) -> int:
             experiments.bin_rows(
                 det,
                 ("setting", "rule"),
-                ("block", "pass", "undecided", "cost_mean", "rounds_mean"),
+                (
+                    "block",
+                    "pass",
+                    "undecided",
+                    "mc_se_block",
+                    "mc_se_pass",
+                    "mc_se_undecided",
+                    "cost_mean",
+                    "rounds_mean",
+                ),
             ),
         )
         results["exp3"] = {
@@ -277,7 +286,9 @@ def main(argv: list[str] | None = None) -> int:
         write_csv(
             out / "tables/exp5_bins.csv",
             experiments.bin_rows(
-                e5_rows, ("setting",), ("undecided", "rounds_mean", "cost_mean")
+                e5_rows,
+                ("setting",),
+                ("undecided", "mc_se_undecided", "rounds_mean", "cost_mean"),
             ),
         )
         log(

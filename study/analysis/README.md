@@ -134,6 +134,9 @@ would take years on this server and need a deviation (M-107). `exp5` covers A–
   outcome checks the claim's direction (at its level or above), not the same rate. Wilson, not Clopper–Pearson,
   because the confirmation rule names Wilson.
 - **Monte Carlo SEs** of a share over orderings are `sqrt(p (1 − p) / n)`; of an equal-weight mean over changes,
-  `sqrt(Σ SE²) / k`; size-bin tables combine them the same way.
+  `sqrt(Σ SE²) / k`; size-bin tables combine them the same way. Experiment 7's retries weigh every change equally too.
+- **Table 9b's cells at B = 5 from B's A/A sessions** carry Wilson bounds, like the drift job's Q4 cells they stand
+  beside in the table; the A/A pools at full budget carry Clopper–Pearson bounds over disjoint decisions, as
+  "Intervals" says.
 - **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
   hidden.

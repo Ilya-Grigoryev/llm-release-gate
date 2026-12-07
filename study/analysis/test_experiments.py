@@ -155,3 +155,32 @@ def test_bin_rows_combine_monte_carlo_ses_as_the_se_of_the_mean():
     ]
     (row,) = bin_rows(rows, (), ["x", "x_mc_se"])
     assert abs(row["x"] - 0.6) < 1e-12 and abs(row["x_mc_se"] - 0.0158 / 2**0.5) < 1e-12
+
+
+def test_replication_names_missing_held_out_verdicts_and_takes_other_decisive_sets():
+    from analysis.experiments import replication
+
+    main = {
+        "a": "at its level",
+        "b": "at its level",
+        "c": "undetermined",
+        "d": "refuted",
+        "e": "at its level",
+    }
+    held = {
+        "a": "at its level",
+        "b": "undetermined",
+        "c": "refuted",
+        "d": "at its level",
+        "e": "no change worse than delta",
+    }
+    out = replication(main, held)
+    assert out["a"] == "replicated" and out["b"] == "not replicated (underpowered)"
+    assert out["c"].endswith("no replication claimed") and out["d"] == "contradicted"
+    assert out["e"] == "no held-out verdict (no change worse than delta)"
+    assert (
+        replication(
+            {"x": "above"}, {"x": "at its level"}, decisive=("at its level", "above")
+        )["x"]
+        == "contradicted"
+    )

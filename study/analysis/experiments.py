@@ -907,7 +907,9 @@ def retries(
     over the changes worse than delta. Whole sessions on the C pools, independent rounds elsewhere."""
     rows = []
     for mode in ("scratch", "continue"):
-        by_k = defaultdict(list)
+        by_k = defaultdict(
+            lambda: defaultdict(list)
+        )  # retries -> change -> passed, per ordering
         for ch in changes:
             if ch.id == "AA" or not ch.worse():
                 continue
@@ -958,19 +960,20 @@ def retries(
                                 else:
                                     start += d.rounds
                             cap, limit = cap + p.budget, limit + p.limit
-                    by_k[k].append(passed)
+                    by_k[k][ch.key].append(passed)
         for k in range(4):
-            xs = by_k[k]
+            per = [
+                sum(xs) / len(xs) for xs in by_k[k].values()
+            ]  # every change weighted equally
             rows.append(
                 {
                     "setting": st.name,
                     "mode": mode,
                     "retries": k,
-                    "false_pass": sum(xs) / len(xs) if xs else math.nan,
-                    "mc_se": stats.mc_se(sum(xs) / len(xs), len(xs))
-                    if xs
-                    else math.nan,
-                    "n": len(xs),
+                    "false_pass": statistics.fmean(per) if per else math.nan,
+                    "mc_se": pooled_se(per, [len(xs) for xs in by_k[k].values()]),
+                    "changes": len(per),
+                    "n": sum(len(xs) for xs in by_k[k].values()),
                 }
             )
     return rows
