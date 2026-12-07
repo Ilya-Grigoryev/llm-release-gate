@@ -144,3 +144,14 @@ def test_experiment_6_reports_monte_carlo_ses():
         and abs(row["AgentiCI_pass_mc_se"] - (0.75 * 0.25 / 4) ** 0.5) < 1e-12
     )
     assert row["PH_pass_mc_se"] == 0.0
+
+
+def test_bin_rows_combine_monte_carlo_ses_as_the_se_of_the_mean():
+    from analysis.experiments import bin_rows
+
+    rows = [
+        {"bin": "[0, 2.5)", "x": 0.5, "x_mc_se": 0.0158},
+        {"bin": "[0, 2.5)", "x": 0.7, "x_mc_se": 0.0158},
+    ]
+    (row,) = bin_rows(rows, (), ["x", "x_mc_se"])
+    assert abs(row["x"] - 0.6) < 1e-12 and abs(row["x_mc_se"] - 0.0158 / 2**0.5) < 1e-12

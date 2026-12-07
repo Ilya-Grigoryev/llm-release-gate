@@ -313,10 +313,12 @@ def pooled_mc_se(results: Sequence[Result], rule: str, outcome: str) -> float:
     return math.sqrt(sum(v)) / len(v) if v else math.nan
 
 
-def pooled_se(shares: Sequence[float], n: int) -> float:
-    """Monte Carlo SE of an equal-weight mean of shares, each over n independent orderings."""
+def pooled_se(shares: Sequence[float], n: int | Sequence[int]) -> float:
+    """Monte Carlo SE of an equal-weight mean of shares, each over n (or its own n) independent orderings."""
+    ns = [n] * len(shares) if isinstance(n, int) else list(n)
     return (
-        math.sqrt(sum(stats.mc_se(p, n) ** 2 for p in shares)) / len(shares)
+        math.sqrt(sum(stats.mc_se(p, k) ** 2 for p, k in zip(shares, ns, strict=True)))
+        / len(shares)
         if shares
         else math.nan
     )
@@ -479,7 +481,7 @@ def fs_curves(
     harmless ones, mean cost per decision over all changes of the setting."""
     out = {}
     for n in range(2, b + 1):
-        blocks, passes, costs = [], [], []
+        blocks, passes, costs, nb, np_ = [], [], [], [], []
         for ch in changes:
             p = params(st, ch)
             ds = [
@@ -495,12 +497,16 @@ def fs_curves(
             share_p = sum(d.outcome == "pass" for d in ds) / len(ds)
             if ch.worse():
                 blocks.append(share_b)
+                nb.append(len(ds))
             if ch.clearly_harmless():
                 passes.append(share_p)
+                np_.append(len(ds))
             costs.append(statistics.fmean(d.cost for d in ds))
         out[n] = {
             "block_worse": statistics.fmean(blocks) if blocks else math.nan,
+            "block_worse_mc_se": pooled_se(blocks, nb),
             "pass_harmless": statistics.fmean(passes) if passes else math.nan,
+            "pass_harmless_mc_se": pooled_se(passes, np_),
             "cost_mean": statistics.fmean(costs) if costs else math.nan,
         }
     return out
@@ -738,6 +744,9 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
         r for r in rows if r["size"] <= DELTA * 50
     ]  # clearly harmless: Delta >= -delta/2
     und_h = statistics.fmean(r["undecided"] for r in harmless) if harmless else math.nan
+    und_h_se = pooled_se([r["undecided"] for r in harmless], n_orderings)
+    decides = [o for _, o, _ in second if o != "pool end"]
+    decided = [c for _, o, c in second if o in ("pass", "block")]
     share_over = sum(x > 0 for x in over) / len(over) if over else math.nan
     return {
         "setting": st.name,
@@ -750,6 +759,13 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
             sum(c for _, o, c in second if o in ("pass", "block"))
             / max(1, sum(o in ("pass", "block") for _, o, _ in second))
         ),
+        "second_budget_decides_mc_se": stats.mc_se(
+            sum(o in ("pass", "block") for o in decides) / max(1, len(decides)),
+            len(decides),
+        ),
+        "second_budget_correct_mc_se": stats.mc_se(
+            sum(decided) / max(1, len(decided)), len(decided)
+        ),
         "second_budget_pool_end": sum(o == "pool end" for _, o, _ in second),
         "second_budget_n": len(second),
         "over_limit_share": share_over,
@@ -757,6 +773,7 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
             stats.percentile([x for x in over if x > 0], q) for q in (0.5, 0.95)
         ],
         "undecided_clearly_harmless": und_h,
+        "undecided_clearly_harmless_mc_se": und_h_se,
         "adequate": (und_h <= 0.20 and share_over <= 0.05)
         if not math.isnan(und_h)
         else None,
@@ -950,6 +967,9 @@ def retries(
                     "mode": mode,
                     "retries": k,
                     "false_pass": sum(xs) / len(xs) if xs else math.nan,
+                    "mc_se": stats.mc_se(sum(xs) / len(xs), len(xs))
+                    if xs
+                    else math.nan,
                     "n": len(xs),
                 }
             )
@@ -1219,7 +1239,8 @@ def bin_rows(
     rows: list[dict], keys: Sequence[str], values: Sequence[str]
 ) -> list[dict]:
     """Per (keys..., size bin): the mean of each value over the changes in the bin, every change weighted equally, with
-    the number of changes the cell rests on (Fig. 3's and Experiment 5's size bins)."""
+    the number of changes the cell rests on (Fig. 3's and Experiment 5's size bins). A Monte Carlo SE column combines
+    as the SE of that equal-weight mean: sqrt(sum of squares) / k."""
     groups = defaultdict(list)
     for r in rows:
         groups[(*(r[k] for k in keys), r["bin"])].append(r)
@@ -1231,7 +1252,10 @@ def bin_rows(
             xs = [
                 r[v] for r in rs if not (isinstance(r[v], float) and math.isnan(r[v]))
             ]
-            row[v] = statistics.fmean(xs) if xs else math.nan
+            if "mc_se" in v:
+                row[v] = math.sqrt(sum(x * x for x in xs)) / len(xs) if xs else math.nan
+            else:
+                row[v] = statistics.fmean(xs) if xs else math.nan
         out.append(row)
     return out
 
@@ -1314,8 +1338,8 @@ def replication(
     out = {}
     for s, v in main.items():
         e = held_out.get(s)
-        if e is None:
-            out[s] = "no held-out data"
+        if e is None or e not in (*decisive, "undetermined"):
+            out[s] = "no held-out data" if e is None else f"no held-out verdict ({e})"
         elif v not in decisive:
             out[s] = f"main {v}, held-out {e}: no replication claimed"
         elif e == v:

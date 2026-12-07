@@ -254,7 +254,9 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
     ) == 0  # fmt: skip
     res2 = json.loads((out2 / "results.json").read_text())
     assert set(res2["exp10"]["replication"]) == {"solo"}
-    assert res2["exp10"]["exp2_replication"] == res["exp10"]["exp2_replication"]  # main Q4 read from --main
+    assert (
+        res2["exp10"]["exp2_replication"] == res["exp10"]["exp2_replication"]
+    )  # main Q4 read from --main
     assert "AgentiCI" in (out2 / "tables/exp10_table9a.csv").read_text()
     captured = capsys.readouterr()
     printed = captured.out

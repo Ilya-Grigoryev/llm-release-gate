@@ -123,7 +123,17 @@ would take years on this server and need a deviation (M-107). `exp5` covers A–
   Q1's, which reads every complete change pair.
 - **Seeds of the drift bootstraps** are 20261124 plus 1 (Q1's variance split), 2 (Q2), 4 (Q4) and 9 (Experiment 9), so
   the questions draw separate streams; `drift-job.md` registers 20261124.
-- **Blind log lines** count only what the schedule fixes (sessions, pools, settings, rows of fixed tables); Experiment
-  6 prints the changes handed in, not its rows, which are the changes whose true size lies in [0, 10).
+- **Blind log lines** print counts fixed by the schedule or the design (settings, pools, orderings, rows of fixed
+  tables, Experiment 8's cells) or operational counts that "Blinding" allows (sessions kept, drift pairs kept, rounds
+  for the cost estimate, chain sessions), never a count that depends on scores, verdicts or true sizes. Experiment 6
+  prints the changes handed in, not its rows, which are the changes whose true size lies in [0, 10).
+- **Experiment 10 for Experiment 2's claims.** The plan gives E's A/A pools as Experiment 2's full-budget rates and asks
+  for an outcome per claim with a decisive main verdict; Experiment 2's decisive verdicts are Q4's (same job, 5 rounds).
+  The code applies Experiment 2's confirmation rule (Wilson bounds against 0.05) to AgentiCI's false blocks over the
+  disjoint decisions of E's A/A pools at full budget, and compares that verdict with Q4's. The budgets differ, so the
+  outcome checks the claim's direction (at its level or above), not the same rate. Wilson, not Clopper–Pearson,
+  because the confirmation rule names Wilson.
+- **Monte Carlo SEs** of a share over orderings are `sqrt(p (1 − p) / n)`; of an equal-weight mean over changes,
+  `sqrt(Σ SE²) / k`; size-bin tables combine them the same way.
 - **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
   hidden.
