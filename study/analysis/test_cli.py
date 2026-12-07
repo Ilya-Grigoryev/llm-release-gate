@@ -90,6 +90,42 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
                 rng,
             )
             run, t0 = run + 1, t0 + timedelta(hours=6)
+    for change in ("AA", "S01"):  # data set E: the held-out pool
+        for n in range(1, 3):
+            sid = f"E-{change}-solo-{n}"
+            new = "drift/base" if change == "AA" else f"study/{change}"
+            rows.append(
+                f"{sid},E,solo,workbench-support,{change},{n},drift/base,{new},,5,2026-12-15,07:00,1"
+            )
+            write_session(
+                runs,
+                "workbench-support",
+                run,
+                sid,
+                "drift/base",
+                new,
+                0.05,
+                0.05,
+                t0,
+                rng,
+            )
+            run, t0 = run + 1, t0 + timedelta(hours=6)
+    for n in range(1, 3):  # data set D: a chain of three versions, all in one job
+        sid = f"D-chain-{n}"
+        rows.append(
+            f'{sid},D,chain,workbench-support,chain,{n},,,"drift/base,study/V1,study/V2",5,2026-12-03,07:00,1'
+        )
+        art = runs / "workbench-support" / str(run) / f"study-{sid}-{run}-1"
+        for k, v in enumerate(("drift_base", "study_V1", "study_V2")):
+            (art / "chain" / v).mkdir(parents=True)
+            rs = records(rng, 0.05 + 0.2 * k, 5, t0, f"h-{v}")
+            (art / "chain" / v / "runs.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in rs) + "\n"
+            )
+        (art / "meta.json").write_text(
+            json.dumps({"session": sid, "rounds": 5, "pairs": [], "attempt": 1})
+        )
+        run, t0 = run + 1, t0 + timedelta(hours=6)
     sched = tmp_path / "schedule.csv"
     sched.write_text("\n".join(rows) + "\n")
     # two scheduled drift jobs
@@ -124,7 +160,11 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
     )  # fmt: skip
     assert code == 0
     res = json.loads((out / "results.json").read_text())
-    assert res["sessions"] == {"recorded": 12, "kept": 12, "dropped": {}}
+    assert res["sessions"] == {"recorded": 18, "kept": 18, "dropped": {}}
+    assert (
+        res["exp7_chain"]["both_never_more"] is True
+    )  # (b) merges no more than (a), ordering by ordering
+    assert set(res["exp10"]["replication"]) == {"solo"}
     assert set(res["exp3"]) == {"solo"} and "AgentiCI" in res["rules"]
     for f in ("tables/table9a_false_pass.csv", "tables/exp3_detection.csv", "tables/table9b_pools.csv",
               "tables/exp5_undecided.csv", "tables/exp6_burden.csv", "tables/exp7_sweep.csv",
@@ -132,6 +172,19 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys):
               "MANIFEST.txt"):  # fmt: skip
         assert (out / f).is_file(), f
     assert res["exp8"]["solo"]["checks"] == len(CASES) * len(CHECKS)
+    out2 = (
+        tmp_path / "out10"
+    )  # Experiment 10 on its own, with the committed main analysis
+    assert cli.main(
+        [
+            "--runs", str(runs), "--drift", str(drift_root), "--schedule", str(sched), "--apps", str(apps),
+            "--out", str(out2), "--orderings", "6", "--only", "10", "--main", str(out / "results.json"),
+            "--workers", "1", "--blind",
+        ]
+    ) == 0  # fmt: skip
+    res2 = json.loads((out2 / "results.json").read_text())
+    assert set(res2["exp10"]["replication"]) == {"solo"}
+    assert "AgentiCI" in (out2 / "tables/exp10_table9a.csv").read_text()
     printed = capsys.readouterr().out
     assert (
         "share" not in printed and "rate" not in printed

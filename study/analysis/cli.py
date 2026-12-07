@@ -1,7 +1,9 @@
 """One command from recorded runs to every registered table and figure (study/analysis/README.md).
 
-  uv run python study/analyze.py --out data/analysis/RUN [--blind] [--only 2,3,4,5,6,7,8,10,drift] [--orderings 1000]
-      [--boot 2000] [--synthetic 1.0] [--workers 2]
+  uv run python study/analyze.py --out data/analysis/RUN [--blind] [--only validate,2,3,4,5,6,7,8,10,drift]
+      [--orderings 1000] [--boot 2000] [--synthetic 1.0] [--workers 2] [--main RESULTS.json]
+
+--main: results.json of the committed main analysis, for Experiment 10 run on its own (--only 10).
 
 --blind prints counts and sha256 of the files written, never a score, rate or verdict: the check of the code on the real
 pools before the analysis code is frozen (tag study/analysis-1). The files themselves hold the results.
@@ -60,6 +62,12 @@ def write_csv(path: Path, rows: list[dict]) -> None:
             w.writerow({k: jsonable(v) for k, v in r.items()})
 
 
+def _quiet():
+    import warnings
+
+    warnings.simplefilter("ignore")
+
+
 def _run_change(job):
     st, ch, n = job
     return ch.key, experiments.run_change(st, ch, experiments.params(st, ch), n)
@@ -95,6 +103,12 @@ def main(argv: list[str] | None = None) -> int:
         help="results.json of the committed main analysis, for Experiment 10 run on its own (--only 10)",
     )
     a = ap.parse_args(argv)
+    if (
+        a.blind
+    ):  # statsmodels' warnings print numbers fitted on the data: blind mode shows none
+        import warnings
+
+        warnings.simplefilter("ignore")
     only = set(a.only.split(","))
     out = a.out
     (out / "tables").mkdir(parents=True, exist_ok=True)
@@ -165,7 +179,9 @@ def main(argv: list[str] | None = None) -> int:
     by_setting: dict[str, list[experiments.Result]] = {}
     if only & {"2", "3", "4", "6"}:
         jobs = [(settings[c.setting], c, a.orderings) for c in changes.values()]
-        with ProcessPoolExecutor(a.workers) as ex:
+        with ProcessPoolExecutor(
+            a.workers, initializer=_quiet if a.blind else None
+        ) as ex:
             done = dict(ex.map(_run_change, jobs))
         for key, res in done.items():
             by_setting.setdefault(changes[key].setting, []).append(res)
@@ -232,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     if "5" in only:
         e5 = {s: experiments.experiment_5(settings[s], [c for c in changes.values() if c.setting == s], a.orderings)
               for s in settings}  # fmt: skip
-        errs = experiments.estimate_errors(kept) + [
+        errs = experiments.estimate_errors(sessions) + [
             e
             for ps in pairs.values()
             for e in experiments.estimate_errors(_as_sessions(ps))
@@ -262,6 +278,16 @@ def main(argv: list[str] | None = None) -> int:
     if "6" in only:
         rows = [r for rs in by_setting.values() for r in experiments.experiment_6(rs)]
         write_csv(out / "tables/exp6_burden.csv", rows)
+        write_csv(
+            out / "tables/exp6_bins.csv",
+            experiments.bin_rows(
+                [{**r, "setting": r["change"].split("/")[0]} for r in rows],
+                ("setting",),
+                [k for k in rows[0] if k.startswith(("AgentiCI_", "PH_"))]
+                if rows
+                else [],
+            ),
+        )
         boot6 = [
             r
             for s, st in settings.items()
@@ -351,7 +377,9 @@ def main(argv: list[str] | None = None) -> int:
                 for c in ch_e.values()
                 if c.setting in settings
             ]
-            with ProcessPoolExecutor(a.workers) as ex:
+            with ProcessPoolExecutor(
+                a.workers, initializer=_quiet if a.blind else None
+            ) as ex:
                 done = dict(ex.map(_run_change, jobs))
             by_e: dict[str, list] = {}
             for key, res in done.items():
@@ -367,6 +395,11 @@ def main(argv: list[str] | None = None) -> int:
                 experiments.table_9b_pools(by_e, names_e),
             )
             held = {s: experiments.confirm_bound(rs) for s, rs in by_e.items()}
+            if not results.get("exp3") and not a.main:
+                log(
+                    a.blind,
+                    "exp 10: no main verdicts (run 3 in the same call or pass --main): no replication",
+                )
             results["exp10"] = {
                 "verdicts": held,
                 "replication": experiments.replication(
@@ -380,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             log(a.blind, f"exp 10: {len(done)} pools of E")
         else:
             log(a.blind, "exp 10: no sessions of E yet")
+    results["unpriced_records"] = pools.UNPRICED[0]
     results["seconds"] = round(time.time() - t0)
     (out / "results.json").write_text(
         json.dumps(jsonable(results), indent=1, sort_keys=True)
@@ -459,7 +493,9 @@ def experiment_8(kept: list[pools.Session], settings: dict, a) -> dict:
                                 ),
                             )
                         )
-        with ProcessPoolExecutor(a.workers) as ex:
+        with ProcessPoolExecutor(
+            a.workers, initializer=_quiet if a.blind else None
+        ) as ex:
             res = dict(ex.map(_run_cell, jobs))
         primary = {(k[0], k[1], k[2]): v for k, v in res.items() if k[3] == "one job"}
         n_big = max(10, round(10_000 * a.synthetic))

@@ -1,0 +1,95 @@
+"""The registered exclusions (preregistration, "Exclusions") on hand-made records."""
+
+from analysis import pools
+
+CASES = [f"c{i}" for i in range(10)]
+
+
+def rec(case, rep, score=1.0, error=None, hits=True):
+    return {
+        "case": case,
+        "rep": rep,
+        "score": score,
+        "error": error,
+        "hits": {"x": hits, "y": True},
+        "config_hash": "h",
+        "timestamp": "2026-12-02T07:00:00+00:00",
+        "wall_s": 1.0,
+        "model": "m",
+        "input_tokens": 1,
+        "output_tokens": 1,
+    }
+
+
+def side_records(rounds=5, drop=(), errors=None):
+    """Every case in every repetition, except (case, rep) in `drop` (no record) and `errors` {(case, rep): error}."""
+    errors = errors or {}
+    out = []
+    for t in range(rounds):
+        for c in CASES:
+            if (c, t) in drop:
+                continue
+            e = errors.get((c, t))
+            out.append(rec(c, t, score=None if e else 1.0, error=e))
+    return out
+
+
+def test_a_provider_error_drops_the_case_from_that_round_on_both_sides():
+    base = side_records(errors={("c0", 2): "exit 75: overloaded"})
+    rounds, why = pools.pair_rounds("s", base, side_records(), 5, {})
+    assert why is None and len(rounds) == 5
+    r2 = next(r for r in rounds if r.index == 2)
+    assert "c0" not in r2.base.scores and "c0" not in r2.cand.scores
+    assert "c0" in next(r for r in rounds if r.index == 1).base.scores
+
+
+def test_a_missing_record_counts_as_a_provider_error():
+    rounds, _ = pools.pair_rounds(
+        "s", side_records(drop={("c3", 0)}), side_records(), 5, {}
+    )
+    assert "c3" not in rounds[0].cand.scores
+
+
+def test_a_round_with_more_than_ten_percent_provider_errors_is_dropped_with_its_partner():
+    errors = {
+        (c, 1): "stopped during backoff" for c in CASES[:2]
+    }  # 2 of 10 cases: 20 %
+    rounds, why = pools.pair_rounds(
+        "s", side_records(errors=errors), side_records(), 5, {}
+    )
+    assert [r.index for r in rounds] == [
+        0,
+        2,
+        3,
+        4,
+    ] and why is None  # 4 of 5 rounds kept: the session stays
+
+
+def test_a_session_keeping_fewer_than_four_rounds_is_dropped():
+    errors = {(c, t): "Fatal: credit" for c in CASES[:2] for t in (1, 3)}
+    _, why = pools.pair_rounds("s", side_records(errors=errors), side_records(), 5, {})
+    assert why == "3 of 5 rounds kept"
+
+
+def test_a_version_error_scores_zero_and_gives_the_checks_no_result():
+    cand = side_records(errors={("c4", 0): "exit 1: invalid JSON"})
+    rounds, _ = pools.pair_rounds("s", side_records(), cand, 5, {})
+    assert rounds[0].cand.scores["c4"] == 0.0
+    assert {k: v for k, v in rounds[0].cand.hits.items() if k[0] == "c4"} == {
+        ("c4", "x"): None,
+        ("c4", "y"): None,
+    }  # as the gate's check_runs: a version error gives the checks no result
+    # sensitivity: version errors dropped, the case leaves the round on both sides
+    rounds, _ = pools.pair_rounds(
+        "s", side_records(), cand, 5, {}, drop_version_errors=True
+    )
+    assert "c4" not in rounds[0].cand.scores and "c4" not in rounds[0].base.scores
+
+
+def test_one_requested_name_answered_by_two_models_is_caught():
+    a, b = side_records(), side_records()
+    for r in a + b:
+        r["requested_model"] = "claude-haiku-5-5"
+    b[0]["model"] = "other"
+    assert pools.models_differ(a, b)
+    assert not pools.models_differ(side_records(), side_records())

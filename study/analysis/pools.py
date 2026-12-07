@@ -42,6 +42,7 @@ ORDER = (
     + [(s, "AA") for s in ("solo", "chat", "rc1", "rc2")]
 )
 Key = tuple[str, str]  # (case, check)
+UNPRICED = [0]  # records whose model has no price at the application's prices
 
 
 @dataclass(frozen=True)
@@ -143,7 +144,10 @@ def side(recs: dict[str, dict | None], keep: set[str], prices) -> Side:
     scores, hits, fields, errors, cost, times = {}, {}, {}, 0, 0.0, []
     for case in sorted(keep):
         r = recs[case]
-        cost += record_cost(r, prices) or 0.0
+        c = record_cost(r, prices)
+        if c is None:
+            UNPRICED[0] += 1  # a model without a price: counted and reported, priced 0
+        cost += c or 0.0
         times.append(_ts(r))
         usable = r.get("error") is None and r.get("score") is not None
         scores[case] = float(r["score"]) if usable else 0.0

@@ -6,9 +6,11 @@ and 10) and `study/drift-job.md` (data set A, Experiments 1, 2 and 9) from the r
 ```sh
 uv run python study/analyze.py --out data/analysis/RUN            # registered sizes: 1 000 orderings, 2 000 resamples
 uv run python study/analyze.py --out data/analysis/RUN --blind --orderings 20 --boot 20 --synthetic 0.002
+uv run python study/analyze.py --out data/analysis/E --only 10 --main data/analysis/RUN/results.json   # E, once
 ```
 
-`--blind` prints only counts and the sha256 of each file written: the check that the code runs on the real pools
+`--blind` prints only counts and the sha256 of each file written, and silences warnings (statsmodels prints fitted
+numbers in them): the check that the code runs on the real pools
 before it is frozen (tag `study/analysis-1`, before 14.12.2026). Until then nobody opens the output. `--only 3,4,drift`
 runs part of it; `--workers` sets the processes (default 2: the server has 3.8 GB). Inputs: `data/runs/study/` (the
 dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv`, and each application's
@@ -28,7 +30,7 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 | `results.json` → `exp3` | Experiment 3's verdict on AgentiCI's bound per setting (refuted / at its level / undetermined) |
 | `results.json` → `exp4`, `figures/fig4_cost_detection.png` | Experiment 4: FS-n for n = 2..B, n*, the cost ratio with its bootstrap interval, the verdict |
 | `tables/exp5_undecided.csv`, `results.json` → `exp5` | Experiment 5: undecided shares with L_team, the second budget, the error of the cost estimate, spending over the limit |
-| `tables/exp6_burden.csv`, `tables/exp6_boot.csv` | Experiment 6: AgentiCI and PH per change and size bin; PH's pass share minus AgentiCI's per bin with its bootstrap interval |
+| `tables/exp6_burden.csv`, `tables/exp6_bins.csv`, `tables/exp6_boot.csv` | Experiment 6: AgentiCI and PH per change and size bin; PH's pass share minus AgentiCI's per bin with its bootstrap interval |
 | `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
 | `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
 | `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9 |
@@ -77,5 +79,8 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
   orderings, with the number of changes each rests on.
 - **Experiment 8's effects** are found by bisection on the expected scores (Gauss–Hermite, 60 nodes, for `all`; closed
   form for `mean`); `test_synthetic.py` checks that each shape hits μ.
+- **Q3's jumps:** with MAD = 0 the mean absolute deviation takes its place in 3 × 1.4826 × MAD.
+- **The chain (Experiment 7)** evaluates (a) and (b) on the same draw per ordering, so (b) never merges more than (a).
+- **Records whose model has no price** count $0 and are reported (`results.json` → `unpriced_records`).
 - **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
   hidden.

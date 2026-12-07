@@ -2,6 +2,7 @@
 decisions; the bootstrap over changes and sessions ("Intervals")."""
 
 import random
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 
@@ -88,15 +89,18 @@ def with_cases(seq: Sequence[Round], drawn: Sequence[str]) -> list[Round]:
     for r in seq:
         names = [(c, f"{c}#{k}") for k, c in enumerate(drawn) if c in r.base.scores]
 
-        def side(x, names=names):
+        by_case = defaultdict(list)
+        for c, n in names:
+            by_case[c].append(n)
+
+        def side(x, names=names, by_case=by_case):
             return replace(
                 x,
                 scores={n: x.scores[c] for c, n in names},
                 hits={
                     (n, h): v
                     for (c0, h), v in x.hits.items()
-                    for c, n in names
-                    if c == c0
+                    for n in by_case.get(c0, ())
                 },
                 fields={n: x.fields.get(c, 0) for c, n in names},
             )

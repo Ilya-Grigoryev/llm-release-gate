@@ -442,9 +442,9 @@ def q3(pairs: list[Pair], window_days: int) -> dict:
             continue
         med = statistics.median(others)
         mad = statistics.median(abs(x - med) for x in others)
-        spread = (
-            1.4826 * mad if mad > 0 else statistics.fmean(abs(x - med) for x in others)
-        )
+        # with MAD = 0 the mean absolute deviation takes its place in 3 x 1.4826 x MAD (drift-job.md, Q3)
+        dev = mad if mad > 0 else statistics.fmean(abs(x - med) for x in others)
+        spread = 1.4826 * dev
         if (spread > 0 and abs(m - med) > 3 * spread) or (spread == 0 and m != med):
             prev = means[i - 1][0].models if i else []
             jumps.append(

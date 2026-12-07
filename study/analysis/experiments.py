@@ -371,6 +371,9 @@ def detection_rows(
                         ),
                         "disjoint_block": "{}/{}".format(*r.counts(rule, "block")),
                         "disjoint_pass": "{}/{}".format(*r.counts(rule, "pass")),
+                        "disjoint_undecided": "{}/{}".format(
+                            *r.counts(rule, "undecided")
+                        ),
                     }
                 )
     return rows
@@ -570,6 +573,11 @@ def experiment_4(
         )
         lo, hi = stats.interval(ratios) if ratios else (math.nan, math.nan)
         out["ratio_interval"] = (lo, hi)
+        out["ratio_interval_note"] = (
+            None
+            if len(ratios) >= boot / 2
+            else f"rests on {len(ratios)} of {boot} resamples (n* missing in the rest)"
+        )
         out["verdict"] = (
             ("stops earlier on average" if hi < 1 else "undetermined")
             if ns == b
@@ -689,10 +697,13 @@ def estimate_errors(sessions: Sequence[Session]) -> list[float]:
     """(estimate - actual) / actual of a round's cost, the estimate being the previous round's, within each session."""
     out = []
     for s in sessions:
-        rs = sorted(s.rounds, key=lambda r: r.index)
-        for prev, cur in itertools.pairwise(rs):
-            if cur.cost > 0:
-                out.append((prev.cost - cur.cost) / cur.cost)
+        series = [[r.cost for r in sorted(s.rounds, key=lambda r: r.index)]]
+        if s.chain:  # D: every version's repetitions, in order
+            series = [[x.cost for x in v if x is not None] for v in s.chain.values()]
+        for costs in series:
+            for prev, cur in itertools.pairwise(costs):
+                if cur > 0:
+                    out.append((prev - cur) / cur)
     return out
 
 
@@ -900,42 +911,49 @@ def chain(
         )
 
     rng = random.Random(simulate.SEED + 77)
-    out = {}
-    for mode in ("predecessor", "both"):
-        merged_over = []
-        for _ in range(n_orderings):
-            order = list(sessions)
-            rng.shuffle(order)
+    merged = {"predecessor": [], "both": []}
+    for _ in range(n_orderings):
+        # one draw per ordering, shared by both modes ("the same orderings for every rule"): the order of the sessions
+        # (a copy of a session already drawn is skipped) and the order of the repetitions within each session
+        order = list({s.id: s for s in sessions}.values())
+        rng.shuffle(order)
+        perm = {
+            s.id: rng.sample(
+                range(len(s.chain[versions[0]])), len(s.chain[versions[0]])
+            )
+            for s in order
+        }
+        seqs: dict[tuple[str, str], list[Round]] = {}
+
+        def seq(a: str, b: str, seqs=seqs, order=order, perm=perm) -> list[Round]:
+            if (a, b) not in seqs:
+                rs = []
+                for s in order:
+                    by_t = {r.index: r for r in pair(s, a, b).rounds}
+                    rs += [by_t[t] for t in perm[s.id] if t in by_t]
+                seqs[a, b] = rs
+            return seqs[a, b]
+
+        for mode in ("predecessor", "both"):
             last = versions[0]
             for prev, cur in itertools.pairwise(versions):
-                ok = _pass(pair_list(order, prev, cur, pair, rng), st, delta)
+                ok = _pass(seq(prev, cur), st, delta)
                 if ok and mode == "both":
-                    ok = _pass(pair_list(order, versions[0], cur, pair, rng), st, delta)
+                    ok = _pass(seq(versions[0], cur), st, delta)
                 if not ok:
                     break
                 last = cur
-            merged_over.append(effect[last] <= -delta)
-        out[mode] = sum(merged_over) / len(merged_over)
+            merged[mode].append(effect[last] <= -delta)
+    out = {mode: sum(xs) / len(xs) for mode, xs in merged.items()}
+    out["both_never_more"] = all(
+        b <= a for a, b in zip(merged["predecessor"], merged["both"], strict=True)
+    )
     out["effects"] = effect
     out["premise"] = (
         all(effect[b] - effect[a] > -delta for a, b in itertools.pairwise(versions))
         and effect[versions[-1]] <= -delta
     )
     return out
-
-
-def pair_list(order, a, b, pair, rng) -> list[Round]:
-    seq, seen = [], set()
-    for s in order:
-        if (
-            s.id in seen
-        ):  # a session copy (bootstrap) already in this decision is skipped
-            continue
-        seen.add(s.id)
-        rs = pair(s, a, b).rounds
-        rng.shuffle(rs)
-        seq += rs
-    return seq
 
 
 def _pass(seq: list[Round], st: Setting, delta: float) -> bool:
