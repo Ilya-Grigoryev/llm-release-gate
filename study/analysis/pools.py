@@ -344,6 +344,11 @@ def load(
     return out
 
 
+def worse_than(effect: float, delta: float) -> bool:
+    """Effect at least delta worse, compared in points rounded to 9 digits: a break of exactly delta counts."""
+    return round(-100 * effect, 9) >= round(100 * delta, 9)
+
+
 def kept(sessions: Iterable[Session]) -> list[Session]:
     return [s for s in sessions if not s.dropped]
 

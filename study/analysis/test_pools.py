@@ -93,3 +93,32 @@ def test_one_requested_name_answered_by_two_models_is_caught():
     b[0]["model"] = "other"
     assert pools.models_differ(a, b)
     assert not pools.models_differ(side_records(), side_records())
+
+
+def test_a_chain_session_without_usable_records_or_with_an_empty_version_is_dropped(
+    tmp_path,
+):
+    import json
+
+    sched = tmp_path / "schedule.csv"
+    sched.write_text(
+        "session,data,setting,repo,change,n,old,new,chain,rounds,date,slot,order\n"
+        'D-chain-1,D,chain,workbench-support,chain,1,,,"a,b",5,2026-12-03,07:00,1\n'
+        'D-chain-2,D,chain,workbench-support,chain,2,,,"a,b",5,2026-12-03,07:00,1\n'
+    )
+    (tmp_path / "apps/workbench-support").mkdir(parents=True)
+    (tmp_path / "apps/workbench-support/prices.yaml").write_text("m: [1, 1]\n")
+    for n, empty in ((1, False), (2, True)):
+        art = tmp_path / "runs/workbench-support" / str(n) / f"study-D-chain-{n}-{n}-1"
+        for v in ("a", "b"):
+            (art / "chain" / v).mkdir(parents=True)
+            rs = [] if (empty and v == "b") else side_records()
+            (art / "chain" / v / "runs.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in rs)
+            )
+        (art / "meta.json").write_text(
+            json.dumps({"session": f"D-chain-{n}", "rounds": 5})
+        )
+    ss = {s.id: s for s in pools.load(tmp_path / "runs", sched, tmp_path / "apps")}
+    assert ss["D-chain-1"].dropped is None
+    assert ss["D-chain-2"].dropped == "0 of 5 rounds kept"

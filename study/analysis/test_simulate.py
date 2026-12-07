@@ -98,3 +98,52 @@ def test_intervals():
     assert (
         stats.cp_upper(0, 146, 0.025) <= 0.025
     )  # 146 disjoint decisions without a pass confirm the level
+
+
+def test_reml_warnings_are_counted_not_raised():
+    import warnings
+
+    import pandas as pd
+
+    rows = [
+        {
+            "S": 0.5,
+            "day": f"d{i % 3}",
+            "job": f"j{i % 6}",
+            "side": f"j{i % 6}/b",
+            "tod": "day",
+        }
+        for i in range(30)
+    ]  # no variance at all: the fit warns or fails
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # any warning escaping _reml fails the test
+        out = drift._reml(pd.DataFrame(rows), "S", True)
+    assert "warnings" in out
+
+
+def test_the_validity_window_stops_at_the_first_unsafe_bin():
+    def row(lo, hi):
+        return {"rules": {"AgentiCI": {"delta_interval": (lo, hi)}}}
+
+    apart = {
+        str((0, 0.5)): row(-0.01, 0.01),
+        str((0.5, 18)): row(-0.01, 0.02),
+        str((18, 30)): row(-0.01, 0.06),
+    }
+    combos = [
+        (0.2, None, None, None),
+        (10.0, None, None, None),
+        (17.5, None, None, None),
+        (20.0, None, None, None),
+    ]
+    assert drift.validity_window(apart, combos) == "17.5 hours"
+    assert (
+        drift.validity_window({str((0, 0.5)): row(0.01, 0.05)}, combos)
+        == "no reuse recommended"
+    )
+
+
+def test_worse_than_counts_a_break_of_exactly_delta():
+    from analysis.pools import worse_than
+
+    assert worse_than(-53 / 1060, 0.05) and not worse_than(-0.0499, 0.05)

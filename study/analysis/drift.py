@@ -16,7 +16,7 @@ from scipy.stats import f as f_dist
 from scipy.stats import ttest_rel
 
 from analysis import rules, stats
-from analysis.pools import Round, Side, matched, read, side
+from analysis.pools import Round, Side, matched, read, side, worse_than
 from llm_release_gate.prices import load_prices
 
 SETTINGS = {
@@ -91,8 +91,15 @@ def load_drift(root: Path, apps: Path) -> tuple[dict[str, list[Pair]], list[Pair
             if pdir is None:
                 continue
             base, cand = read(pdir / "base.jsonl"), read(pdir / "candidate.jsonl")
-            if not base and not cand:
-                continue  # a job that produced no usable records is dropped
+            if (
+                not base and not cand
+            ):  # a job that produced no usable records is dropped, and reported
+                out[repo].append(
+                    Pair(
+                        f"{repo}/{run}", p["pair"], 0.0, [], 0, 0, dropped="no records"
+                    )
+                )
+                continue
             cases = sorted({r.get("case") for r in base + cand if r.get("case")})
             last_b = {(r.get("case"), r.get("rep")): r for r in base}
             last_c = {(r.get("case"), r.get("rep")): r for r in cand}
@@ -524,17 +531,19 @@ def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
     by_job = defaultdict(dict)
     for x in pairs:
         by_job[x.job][x.kind] = x
-    combos = []
+    combos = []  # (gap in hours, pair giving side b, pair giving side c, the two jobs' days; None: one job)
     for a in same:
         for b in same:
             if a.job != b.job:
-                combos.append((abs(b.start - a.start) / 3600, a, "b", b, "c"))
+                combos.append(
+                    (abs(b.start - a.start) / 3600, a, b, (day_of(a), day_of(b)))
+                )
         ch = by_job[a.job].get("change")
-        if ch and min(ch.reps_b, 3) >= 3:
-            combos.append((0.0, ch, "b", a, "c"))
+        if ch and min(ch.reps_b, ch.reps_c) >= 3:
+            combos.append((0.0, ch, a, (day_of(a), None)))
     per_bin = defaultdict(lambda: defaultdict(list))
     var_bin = defaultdict(list)
-    for gap, a, sa, b, sb in combos:
+    for gap, a, b, days_ab in combos:
         ra = sorted(a.rounds, key=lambda r: r.index)
         rb = sorted(b.rounds, key=lambda r: r.index)
         mixed = [
@@ -547,12 +556,12 @@ def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
         g = next(bb for bb in GAP_BINS if bb[0] <= gap < bb[1])
         ds = decide(mixed, p, stored_for.get(b.job, []))
         for n, d in ds.items():
-            per_bin[g][n].append((day_of(a), d.outcome == "block"))
+            per_bin[g][n].append((days_ab, d.outcome == "block"))
         var_bin[g].append(statistics.fmean(r.cand.score - r.base.score for r in mixed))
     rng = random.Random(BOOT_SEED + 4)
     same_blocks = {
         n: [
-            (day_of(x), same_job[x.job][n].outcome == "block")
+            ((day_of(x), None), same_job[x.job][n].outcome == "block")
             for x in same
             if n in same_job[x.job]
         ]
@@ -565,17 +574,22 @@ def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
         for n, xs in per_bin[g].items():
             rate = statistics.fmean(b for _, b in xs)
             base = same_blocks.get(n, [])
-            days = sorted({d for d, _ in xs} | {d for d, _ in base})
+            days = sorted({d for ds, _ in xs + base for d in ds if d is not None})
             deltas = []
             for _ in range(boot):
-                draw = [rng.choice(days) for _ in days]
+                # whole days with replacement; a pair of two jobs counts once per pair of their drawn copies, so its
+                # weight is the product of its days' draws (a job is never paired with its own copy)
                 w = defaultdict(int)
-                for d in draw:
+                for d in (rng.choice(days) for _ in days):
                     w[d] += 1
-                num = sum(w[d] * b for d, b in xs)
-                den = sum(w[d] for d, _ in xs)
-                num0 = sum(w[d] * b for d, b in base)
-                den0 = sum(w[d] for d, _ in base)
+
+                def weight(ds, w=w):
+                    return w[ds[0]] * (w[ds[1]] if ds[1] is not None else 1)
+
+                num = sum(weight(ds) * b for ds, b in xs)
+                den = sum(weight(ds) for ds, _ in xs)
+                num0 = sum(weight(ds) * b for ds, b in base)
+                den0 = sum(weight(ds) for ds, _ in base)
                 if den and den0:
                     deltas.append(num / den - num0 / den0)
             lo, hi = stats.interval(deltas) if deltas else (math.nan, math.nan)
@@ -614,7 +628,7 @@ def validity_window(apart: dict, combos: list) -> str:
             break
     if last_safe is None:
         return "no reuse recommended"
-    gaps = [gap for gap, *_ in combos if last_safe[0] <= gap < last_safe[1]]
+    gaps = [c[0] for c in combos if last_safe[0] <= c[0] < last_safe[1]]
     return f"{max(gaps):.1f} hours" if gaps else "no reuse recommended"
 
 
@@ -679,7 +693,7 @@ def experiment_9(
     worst_ch = sorted(ch, key=lambda x: ch_score[x.job])[: max(3, len(ch) // 10)]
     on_change = [decide(x.rounds, p, stored.get(x.job, [])) for x in worst_ch]
     if (
-        s05_effect is not None and s05_effect <= -p.delta
+        s05_effect is not None and worse_than(s05_effect, p.delta) and on_change
     ):  # S05 (support agent), its 14:23 jobs
         out["s05_false_pass"] = {
             n: statistics.fmean(d[n].outcome == "pass" for d in on_change)

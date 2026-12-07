@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
 from analysis import rules, simulate, stats
-from analysis.pools import ORDER, Round, Session, matched, true_effect
+from analysis.pools import ORDER, Round, Session, matched, true_effect, worse_than
 from analysis.rules import Decision, Params
 from llm_release_gate import mean
 
@@ -280,7 +280,7 @@ def pooled(
 
 def confirm_bound(results: Sequence[Result], delta: float = DELTA) -> str:
     """Experiment 3's verdict on AgentiCI's bound in one setting: refuted, at its level or undetermined."""
-    worse = [r for r in results if r.change.worse(delta)]
+    worse = [r for r in results if r.change.worse(delta) and r.change.id != "AA"]
     if not worse:
         return "no change worse than delta"
     m = len(worse)
@@ -889,6 +889,9 @@ def chain(
     if not sessions:
         return {"chains": 0}
     versions = list(sessions[0].chain)
+    sessions = [
+        s for s in sessions if list(s.chain) == versions
+    ]  # a session lacking a version is left out
     mean_s = {
         v: statistics.fmean(
             x.score for s in sessions for x in s.chain[v] if x is not None
@@ -946,7 +949,7 @@ def chain(
                 last = cur
             merged[mode].append(versions.index(last))
     out = {
-        mode: sum(effect[versions[i]] <= -delta for i in xs) / len(xs)
+        mode: sum(worse_than(effect[versions[i]], delta) for i in xs) / len(xs)
         for mode, xs in merged.items()
     }  # the share of chains that merge more than delta of degradation against V0
     out[
@@ -963,10 +966,10 @@ def chain(
         b <= a for a, b in zip(merged["predecessor"], merged["both"], strict=True)
     )
     out["effects"] = effect
-    out["premise"] = (
-        all(effect[b] - effect[a] > -delta for a, b in itertools.pairwise(versions))
-        and effect[versions[-1]] <= -delta
-    )
+    out["premise"] = all(
+        not worse_than(effect[b] - effect[a], delta)
+        for a, b in itertools.pairwise(versions)
+    ) and worse_than(effect[versions[-1]], delta)
     return out
 
 
@@ -1013,7 +1016,7 @@ def sensitivity_rows(
                     if ch.id == "AA":
                         per_rule[rule][0] += d.outcome == "block"
                         per_rule[rule][1] += 1
-                    elif effect <= -p.delta:
+                    elif worse_than(effect, p.delta):
                         per_rule[rule][0] += d.outcome == "pass"
                         per_rule[rule][1] += 1
             for rule, (x, m) in per_rule.items():

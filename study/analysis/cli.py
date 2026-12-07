@@ -128,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
         "kept": len(kept),
         "dropped": {s.id: s.dropped for s in sessions if s.dropped},
     }
+    results["unpriced_records"] = pools.UNPRICED[
+        0
+    ]  # of this load; the sensitivity reload below does not touch it
     log(a.blind, f"sessions: {len(sessions)} recorded, {len(kept)} kept")
 
     pairs, dropped_pairs = (
@@ -415,7 +418,6 @@ def main(argv: list[str] | None = None) -> int:
             log(a.blind, f"exp 10: {len(done)} pools of E")
         else:
             log(a.blind, "exp 10: no sessions of E yet")
-    results["unpriced_records"] = pools.UNPRICED[0]
     results["seconds"] = round(time.time() - t0)
     (out / "results.json").write_text(
         json.dumps(jsonable(results), indent=1, sort_keys=True)
