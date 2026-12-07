@@ -170,6 +170,7 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
     for f in ("tables/table9a_false_pass.csv", "tables/exp3_detection.csv", "tables/table9b_pools.csv",
               "tables/exp5_undecided.csv", "tables/exp6_burden.csv", "tables/exp7_sweep.csv",
               "tables/exp7_retries.csv", "figures/fig3_detection.png", "figures/fig4_cost_detection.png",
+              "figures/fig6_gap.png", "figures/fig5_series_workbench-support.png",
               "MANIFEST.txt"):  # fmt: skip
         assert (out / f).is_file(), f
     assert res["exp8"]["solo"]["checks"] == len(CASES) * len(CHECKS)

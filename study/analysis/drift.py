@@ -78,6 +78,28 @@ def load_drift(root: Path, apps: Path) -> tuple[dict[str, list[Pair]], list[Pair
     pairs dropped because a side shows another config_hash, set_hash or requested_model than its side type."""
     out: dict[str, list[Pair]] = defaultdict(list)
     prices = {}
+    for run_json in sorted(
+        root.glob("*/*/run.json")
+    ):  # a scheduled job that wrote no meta.json (killed by its timeout)
+        info = json.loads(run_json.read_text())
+        if info.get("event") == "schedule" and not any(
+            run_json.parent.glob("*/meta.json")
+        ):
+            begun = datetime.fromisoformat(
+                info.get("run_started_at") or info["created_at"]
+            ).timestamp()
+            repo, run = run_json.parts[-3], run_json.parts[-2]
+            out[repo].append(
+                Pair(
+                    f"{repo}/{run}",
+                    "job",
+                    begun,
+                    [],
+                    0,
+                    0,
+                    dropped="no meta.json: the job did not finish",
+                )
+            )
     for meta_path in sorted(root.glob("*/*/*/meta.json")):
         repo, run = meta_path.parts[-4], meta_path.parts[-3]
         info_path = meta_path.parents[1] / "run.json"
@@ -517,7 +539,13 @@ def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
         x = sum(d.outcome == "block" for d in ds)
         lo, hi = stats.wilson(x, len(ds))
         verdict = (
-            "at its level" if hi <= 0.05 else "above" if lo > 0.05 else "undetermined"
+            "descriptive"  # telecom, 12 jobs: too few for a decision (drift-job.md, "Analysis")
+            if setting == "tel"
+            else "at its level"
+            if hi <= 0.05
+            else "above"
+            if lo > 0.05
+            else "undetermined"
         )
         out["same_job"][n] = {
             "x": x,

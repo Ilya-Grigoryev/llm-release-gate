@@ -122,6 +122,9 @@ def provider(r: dict | None) -> bool:
 
 
 def read(path: Path) -> list[dict]:
+    """The records of a file; none if the file is missing (a pair whose program failed before writing any)."""
+    if not path.is_file():
+        return []
     out = []
     for line in path.read_text().splitlines():
         try:

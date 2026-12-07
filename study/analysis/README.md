@@ -34,6 +34,7 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
 | `tables/exp6_burden.csv`, `tables/exp6_bins.csv`, `tables/exp6_boot.csv` | Experiment 6: AgentiCI and PH per change and size bin; PH's pass share minus AgentiCI's per bin with its bootstrap interval |
 | `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
 | `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
+| `results.json` → `drift_dropped`, `drift_unpriced_records`, `unpriced_records` | Dropped drift pairs and jobs with their start times and reasons; records whose model has no price |
 | `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9 |
 | `figures/fig3_detection.png`, `fig5_series_*.png`, `fig6_gap.png` | Figs. 3, 5b, 6 |
 | `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E with B's parameters (once, after 2 and 3 on A–D are committed): verdicts and replicated / contradicted / not replicated |

@@ -122,3 +122,55 @@ def test_a_chain_session_without_usable_records_or_with_an_empty_version_is_drop
     ss = {s.id: s for s in pools.load(tmp_path / "runs", sched, tmp_path / "apps")}
     assert ss["D-chain-1"].dropped is None
     assert ss["D-chain-2"].dropped == "0 of 5 rounds kept"
+
+
+def test_a_d_session_missing_a_version_is_dropped(tmp_path):
+    import json
+
+    sched = tmp_path / "schedule.csv"
+    sched.write_text(
+        "session,data,setting,repo,change,n,old,new,chain,rounds,date,slot,order\n"
+        'D-chain-1,D,chain,workbench-support,chain,1,,,"a,b,c",5,2026-12-03,07:00,1\n'
+    )
+    (tmp_path / "apps/workbench-support").mkdir(parents=True)
+    (tmp_path / "apps/workbench-support/prices.yaml").write_text("m: [1, 1]\n")
+    art = tmp_path / "runs/workbench-support/1/study-D-chain-1-1-1"
+    for v in ("a", "b"):  # c never written
+        (art / "chain" / v).mkdir(parents=True)
+        (art / "chain" / v / "runs.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in side_records())
+        )
+    (art / "meta.json").write_text(json.dumps({"session": "D-chain-1", "rounds": 5}))
+    (s,) = pools.load(tmp_path / "runs", sched, tmp_path / "apps")
+    assert s.dropped == "2 of 3 versions recorded"
+
+
+def test_drift_jobs_without_records_or_meta_are_dropped_and_reported(tmp_path):
+    import json
+
+    from analysis import drift
+
+    (tmp_path / "apps/workbench-support").mkdir(parents=True)
+    (tmp_path / "apps/workbench-support/prices.yaml").write_text("m: [1, 1]\n")
+    root = tmp_path / "drift/workbench-support"
+    a = root / "1" / "drift-1-1"
+    (a / "same" / "support").mkdir(
+        parents=True
+    )  # the pair's program failed: no base.jsonl, no candidate.jsonl
+    (a / "meta.json").write_text(
+        json.dumps(
+            {"pairs": [{"pair": "same", "start": "2026-12-01T10:00:00Z", "exit": 20}]}
+        )
+    )
+    (a.parent / "run.json").write_text(json.dumps({"event": "schedule"}))
+    (root / "2").mkdir()  # killed by its timeout: run.json, no artifact
+    (root / "2" / "run.json").write_text(
+        json.dumps({"event": "schedule", "created_at": "2026-12-02T10:00:00Z"})
+    )
+    kept, dropped = drift.load_drift(tmp_path / "drift", tmp_path / "apps")
+    assert kept == {"workbench-support": []}
+    assert sorted(p.dropped for p in dropped) == [
+        "no meta.json: the job did not finish",
+        "no records",
+    ]
+    assert all(p.start > 0 for p in dropped)

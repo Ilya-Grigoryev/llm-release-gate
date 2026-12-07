@@ -617,6 +617,7 @@ def figure_6(d: Path, res: dict) -> None:
     plt = _plt()
     fig, ax = plt.subplots(figsize=(6, 3.2))
     names = [str(g) for g in drift.GAP_BINS]
+    labels = [f"[{g[0]:g}, {g[1]:g})" for g in drift.GAP_BINS]
     for (
         repo,
         r,
@@ -630,7 +631,7 @@ def figure_6(d: Path, res: dict) -> None:
         xs = sorted((x, y) for x, y in xs if y is not None)
         if xs:
             ax.plot([x for x, _ in xs], [y for _, y in xs], marker="o", label=repo)
-    ax.set_xticks(range(len(names)), names, rotation=30, fontsize=6)
+    ax.set_xticks(range(len(names)), labels, rotation=30, fontsize=6)
     ax.set_ylabel("AgentiCI false blocks")
     ax.set_xlabel("gap between the two sides (hours)")
     ax.legend(fontsize=6)

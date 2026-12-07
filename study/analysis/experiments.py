@@ -35,6 +35,11 @@ def size_bin(size: float) -> tuple[float, float]:
     return next(b for b in BINS if b[0] <= size < b[1])
 
 
+def bin_label(b: tuple[float, float]) -> str:
+    """A half-open size bin as [lo, hi)."""
+    return f"[{b[0]:g}, {b[1]:g})"
+
+
 @dataclass
 class Change:
     setting: str
@@ -349,7 +354,7 @@ def detection_rows(
                         "setting": setting,
                         "change": r.change.id,
                         "size": r.change.size,
-                        "bin": str(size_bin(r.change.size)),
+                        "bin": bin_label(size_bin(r.change.size)),
                         "rule": rule,
                         "block": sum(d.outcome == "block" for d in ds) / n,
                         "pass": sum(d.outcome == "pass" for d in ds) / n,
@@ -655,7 +660,7 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
                 "setting": st.name,
                 "change": ch.id,
                 "size": ch.size,
-                "bin": str(size_bin(ch.size)),
+                "bin": bin_label(size_bin(ch.size)),
                 "L_team": p.limit,
                 "undecided": sum(d.outcome == "undecided" for d in ds) / n,
                 "pool_end": sum(d.pool_end for d in ds) / n,
