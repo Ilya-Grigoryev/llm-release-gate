@@ -147,3 +147,13 @@ def test_worse_than_counts_a_break_of_exactly_delta():
     from analysis.pools import worse_than
 
     assert worse_than(-53 / 1060, 0.05) and not worse_than(-0.0499, 0.05)
+
+
+def test_a_pair_of_jobs_weighs_the_product_of_its_days_draws():
+    draws = {"d1": 2, "d2": 3}
+    assert drift.pair_weight(("d1", "d2"), draws) == 6
+    assert (
+        drift.pair_weight(("d1", "d1"), draws) == 4
+    )  # two jobs of one day drawn twice: 2 x 2 copy pairs
+    assert drift.pair_weight(("d2", None), draws) == 3  # one job: its day's draws
+    assert drift.pair_weight(("d3", "d1"), draws) == 0  # a day not drawn

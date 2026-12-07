@@ -888,7 +888,7 @@ def chain(
     """AgentiCI along V0..V5 (data set D): (a) against the predecessor, (b) also against V0; a version merges on pass."""
     if not sessions:
         return {"chains": 0}
-    versions = list(sessions[0].chain)
+    versions = max((list(s.chain) for s in sessions), key=len)  # the full chain
     sessions = [
         s for s in sessions if list(s.chain) == versions
     ]  # a session lacking a version is left out

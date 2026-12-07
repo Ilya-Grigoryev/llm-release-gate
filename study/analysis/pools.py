@@ -289,7 +289,10 @@ def load(
                 for t in range(rounds)
                 if all(v[t] is not None for v in s.chain.values())
             ]
-            if not any(usable(r) for rs in all_rs for r in rs):
+            expected = len([v for v in row.get("chain", "").split(",") if v])
+            if expected and len(files) < expected:
+                s.dropped = f"{len(files)} of {expected} versions recorded"
+            elif not any(usable(r) for rs in all_rs for r in rs):
                 s.dropped = "no usable record"
             elif len(kept) < rounds - 1:
                 s.dropped = f"{len(kept)} of {rounds} rounds kept"

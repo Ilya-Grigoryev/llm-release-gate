@@ -136,7 +136,11 @@ def main(argv: list[str] | None = None) -> int:
     pairs, dropped_pairs = (
         drift.load_drift(a.drift, a.apps) if a.drift.is_dir() else ({}, [])
     )
-    results["drift_dropped"] = [f"{p.job}/{p.kind}: {p.dropped}" for p in dropped_pairs]
+    results["drift_dropped"] = [
+        f"{p.job}/{p.kind} ({datetime.fromtimestamp(p.start, UTC):%Y-%m-%d %H:%M} UTC): {p.dropped}"
+        for p in dropped_pairs
+    ]
+    results["drift_unpriced_records"] = pools.UNPRICED[0] - results["unpriced_records"]
     c_release = {}
     for repo, ps in pairs.items():
         c = drift.release_round_cost(ps, UNTIL_C_RELEASE)
@@ -612,13 +616,21 @@ def figure_5(d: Path, repo: str, q3: dict) -> None:
 def figure_6(d: Path, res: dict) -> None:
     plt = _plt()
     fig, ax = plt.subplots(figsize=(6, 3.2))
-    for repo, r in res.items():
+    names = [str(g) for g in drift.GAP_BINS]
+    for (
+        repo,
+        r,
+    ) in res.items():  # every repository on the same x: the index of its gap bin
         apart = r.get("q4", {}).get("apart", {})
-        xs = [(k, v["rules"].get("AgentiCI", {}).get("rate")) for k, v in apart.items()]
-        xs = [(k, y) for k, y in xs if y is not None]
+        xs = [
+            (names.index(k), v["rules"].get("AgentiCI", {}).get("rate"))
+            for k, v in apart.items()
+            if k in names
+        ]
+        xs = sorted((x, y) for x, y in xs if y is not None)
         if xs:
-            ax.plot(range(len(xs)), [y for _, y in xs], marker="o", label=repo)
-            ax.set_xticks(range(len(xs)), [k for k, _ in xs], rotation=30, fontsize=6)
+            ax.plot([x for x, _ in xs], [y for _, y in xs], marker="o", label=repo)
+    ax.set_xticks(range(len(names)), names, rotation=30, fontsize=6)
     ax.set_ylabel("AgentiCI false blocks")
     ax.set_xlabel("gap between the two sides (hours)")
     ax.legend(fontsize=6)

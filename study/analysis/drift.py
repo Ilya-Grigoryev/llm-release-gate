@@ -88,16 +88,19 @@ def load_drift(root: Path, apps: Path) -> tuple[dict[str, list[Pair]], list[Pair
         meta = json.loads(meta_path.read_text())
         for p in meta.get("pairs", []):
             pdir = next((meta_path.parent / p["pair"]).glob("*"), None)
-            if pdir is None:
-                continue
-            base, cand = read(pdir / "base.jsonl"), read(pdir / "candidate.jsonl")
-            if (
-                not base and not cand
-            ):  # a job that produced no usable records is dropped, and reported
+            begun = datetime.fromisoformat(p["start"]).timestamp()
+            base, cand = (
+                (read(pdir / "base.jsonl"), read(pdir / "candidate.jsonl"))
+                if pdir
+                else ([], [])
+            )
+            if not any(
+                r.get("error") is None and r.get("score") is not None
+                for r in base + cand
+            ):  # a job that produced no usable records is dropped, and reported with its time
+                why = "no usable record" if pdir else "no records"
                 out[repo].append(
-                    Pair(
-                        f"{repo}/{run}", p["pair"], 0.0, [], 0, 0, dropped="no records"
-                    )
+                    Pair(f"{repo}/{run}", p["pair"], begun, [], 0, 0, dropped=why)
                 )
                 continue
             cases = sorted({r.get("case") for r in base + cand if r.get("case")})
@@ -584,7 +587,7 @@ def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
                     w[d] += 1
 
                 def weight(ds, w=w):
-                    return w[ds[0]] * (w[ds[1]] if ds[1] is not None else 1)
+                    return pair_weight(ds, w)
 
                 num = sum(weight(ds) * b for ds, b in xs)
                 den = sum(weight(ds) for ds, _ in xs)
@@ -609,6 +612,12 @@ def q4(pairs: list[Pair], p: rules.Params, setting: str, boot: int) -> dict:
     if setting == "solo":
         out["validity_window"] = validity_window(out["apart"], combos)
     return out
+
+
+def pair_weight(days: tuple[str, str | None], draws: dict[str, int]) -> int:
+    """A combination's weight in a resample of whole days: the product of its two jobs' days' draws (each copy of one
+    job meets each copy of the other, never its own), or its one job's day's draws."""
+    return draws.get(days[0], 0) * (draws.get(days[1], 0) if days[1] is not None else 1)
 
 
 def validity_window(apart: dict, combos: list) -> str:
