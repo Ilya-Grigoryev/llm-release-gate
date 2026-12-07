@@ -135,6 +135,16 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
         run, t0 = run + 1, t0 + timedelta(hours=6)
     sched = tmp_path / "schedule.csv"
     sched.write_text("\n".join(rows) + "\n")
+    (
+        runs / "workbench-support" / "9999"
+    ).mkdir()  # a study job whose artifact never arrived
+    (runs / "workbench-support" / "9999" / "run.json").write_text(
+        json.dumps({"event": "workflow_dispatch"})
+    )
+    (runs / "workbench-support" / "9998" / "study-x-9998-1").mkdir(parents=True)
+    (runs / "workbench-support" / "9998" / "study-x-9998-1" / "meta.json").write_text(
+        "{"
+    )
     # two scheduled drift jobs
     for j in range(4):
         art = drift_root / "workbench-support" / str(5000 + j) / f"drift-{5000 + j}-1"
@@ -203,6 +213,19 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
         res["drift_jobs"]["workbench-support"]["started"] == 5
     )  # 4 jobs and one killed; the unreadable one not
     assert "drift_job" in res["drift"]["workbench-support"]["s05_effect"]
+    assert sorted(res["study_skipped"]) == [
+        "workbench-support/9998/study-x-9998-1: meta.json unreadable",
+        "workbench-support/9999: no artifact",
+    ]
+    assert (
+        set(res["exp10"]["exp2_verdicts"]) == {"solo"}
+        and "solo" in res["exp10"]["exp2_replication"]
+    )
+    for f, col in (
+        ("exp5_undecided", "mc_se_undecided"),
+        ("exp7_sweep", "false_pass_mc_se"),
+    ):
+        assert col in csv_rows(out / f"tables/{f}.csv")[0], f
     row = next(
         r
         for r in csv_rows(out / "tables/table9a_false_pass.csv")
@@ -231,6 +254,7 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
     ) == 0  # fmt: skip
     res2 = json.loads((out2 / "results.json").read_text())
     assert set(res2["exp10"]["replication"]) == {"solo"}
+    assert res2["exp10"]["exp2_replication"] == res["exp10"]["exp2_replication"]  # main Q4 read from --main
     assert "AgentiCI" in (out2 / "tables/exp10_table9a.csv").read_text()
     captured = capsys.readouterr()
     printed = captured.out
@@ -243,3 +267,6 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
     assert (
         "share" not in printed and "rate" not in printed
     )  # blind: counts and hashes only
+    assert (
+        "exp 6: 2 changes" in printed
+    )  # the changes handed in, not the rows (a count by true size)

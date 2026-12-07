@@ -43,6 +43,9 @@ ORDER = (
 )
 Key = tuple[str, str]  # (case, check)
 UNPRICED = [0]  # records whose model has no price at the application's prices
+SKIPPED: list[
+    str
+] = []  # study jobs the last load could not read: no artifact, or an unreadable meta.json
 
 
 @dataclass(frozen=True)
@@ -260,6 +263,12 @@ def load(
     twice (a dropped session is recorded again at the end of its window) are both returned."""
     plan, prices, out, tags_seen = schedule(schedule_csv), {}, [], []
     UNPRICED[0] = 0
+    SKIPPED.clear()
+    for run_json in sorted(
+        root.glob("*/*/run.json")
+    ):  # a job whose artifact never arrived
+        if not any(run_json.parent.glob("*/meta.json")):
+            SKIPPED.append(f"{run_json.parent.relative_to(root)}: no artifact")
     hashes: dict[tuple, Counter] = defaultdict(
         Counter
     )  # (repo, pipeline, tag) -> hashes
@@ -269,7 +278,15 @@ def load(
     for meta_path in sorted(root.glob("*/*/*/meta.json")):
         if "smoke" in meta_path.parts:
             continue
-        meta = json.loads(meta_path.read_text())
+        try:
+            meta = json.loads(meta_path.read_text())
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            meta = None
+        if not isinstance(meta, dict):
+            SKIPPED.append(
+                f"{meta_path.parent.relative_to(root)}: meta.json unreadable"
+            )
+            continue
         row = plan.get(meta.get("session", ""))
         if row is None or row["data"] not in data:
             continue

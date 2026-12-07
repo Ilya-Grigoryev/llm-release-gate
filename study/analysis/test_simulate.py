@@ -157,3 +157,13 @@ def test_a_pair_of_jobs_weighs_the_product_of_its_days_draws():
     )  # two jobs of one day drawn twice: 2 x 2 copy pairs
     assert drift.pair_weight(("d2", None), draws) == 3  # one job: its day's draws
     assert drift.pair_weight(("d3", "d1"), draws) == 0  # a day not drawn
+
+
+def test_icc_reads_a_perfect_job_effect_as_one_and_no_variance_as_undefined():
+    import math
+
+    from analysis import drift
+
+    perfect = drift.icc([[0.1] * 5, [0.3] * 5, [0.5] * 5])
+    assert perfect["rho"] == 1.0 and perfect["high"] == 1.0
+    assert math.isnan(drift.icc([[0.2] * 5] * 3)["rho"])

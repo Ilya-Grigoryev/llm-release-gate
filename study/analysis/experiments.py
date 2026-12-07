@@ -313,6 +313,15 @@ def pooled_mc_se(results: Sequence[Result], rule: str, outcome: str) -> float:
     return math.sqrt(sum(v)) / len(v) if v else math.nan
 
 
+def pooled_se(shares: Sequence[float], n: int) -> float:
+    """Monte Carlo SE of an equal-weight mean of shares, each over n independent orderings."""
+    return (
+        math.sqrt(sum(stats.mc_se(p, n) ** 2 for p in shares)) / len(shares)
+        if shares
+        else math.nan
+    )
+
+
 def confirm_bound(results: Sequence[Result], delta: float = DELTA) -> str:
     """Experiment 3's verdict on AgentiCI's bound in one setting: refuted, at its level or undetermined."""
     worse = [r for r in results if r.change.worse(delta) and r.change.id != "AA"]
@@ -420,6 +429,17 @@ def detection_rows(
 
 
 # --- Experiment 2 (pool part): false blocks on the A/A pools of B ---
+
+
+def false_block_verdict(results: Sequence[Result]) -> str | None:
+    """Experiment 2's rule on AgentiCI's false blocks over the disjoint decisions of a setting's A/A pools: at its level
+    if the upper Wilson bound is at most 0.05, above if the lower bound exceeds 0.05; None without an A/A pool."""
+    xm = [r.counts("AgentiCI", "block") for r in results if r.change.id == "AA"]
+    x, m = sum(a for a, _ in xm), sum(b for _, b in xm)
+    if not m:
+        return None
+    lo, hi = stats.wilson(x, m)
+    return "at its level" if hi <= 0.05 else "above" if lo > 0.05 else "undetermined"
 
 
 def table_9b_pools(
@@ -704,6 +724,9 @@ def experiment_5(st: Setting, changes: Sequence[Change], n_orderings: int) -> di
                 "bin": bin_label(size_bin(ch.size)),
                 "L_team": p.limit,
                 "undecided": sum(d.outcome == "undecided" for d in ds) / n,
+                "mc_se_undecided": stats.mc_se(
+                    sum(d.outcome == "undecided" for d in ds) / n, n
+                ),
                 "pool_end": sum(d.pool_end for d in ds) / n,
                 "rounds_mean": statistics.fmean(d.rounds for d in ds),
                 "cost_mean": statistics.fmean(
@@ -767,12 +790,14 @@ def experiment_6(results: Sequence[Result]) -> list[dict]:
                     "bin": f"[{lo}, {hi})",
                     "change": r.change.key,
                     **{
-                        f"AgentiCI_{o}": r.share("AgentiCI", o)
+                        f"{rule}_{o}{se}": (
+                            stats.mc_se(r.share(rule, o), len(r.orderings))
+                            if se
+                            else r.share(rule, o)
+                        )
+                        for rule in ("AgentiCI", "PH")
                         for o in ("pass", "block", "undecided")
-                    },
-                    **{
-                        f"PH_{o}": r.share("PH", o)
-                        for o in ("pass", "block", "undecided")
+                        for se in ("", "_mc_se")
                     },
                 }
             )
@@ -840,9 +865,12 @@ def sweep(st: Setting, changes: Sequence[Change], n_orderings: int) -> list[dict
                     "value": v,
                     "changes": k,
                     "false_pass": statistics.fmean(fp) if fp else math.nan,
+                    "false_pass_mc_se": pooled_se(fp, n_orderings),
                     "undecided": statistics.fmean(und) if und else math.nan,
+                    "undecided_mc_se": pooled_se(und, n_orderings),
                     "cost_mean": statistics.fmean(cost) if cost else math.nan,
                     "detection": statistics.fmean(det) if det else math.nan,
+                    "detection_mc_se": pooled_se(det, n_orderings),
                 }
             )
     return rows
@@ -1276,10 +1304,13 @@ def cost_rounds_rows(results_by_setting: dict[str, list[Result]]) -> list[dict]:
     return rows
 
 
-def replication(main: dict[str, str], held_out: dict[str, str]) -> dict[str, str]:
-    """Experiment 10's outcome per setting for Experiment 3's verdict: replicated, contradicted, not replicated
-    (underpowered); with an undetermined main verdict both are reported and no replication is claimed."""
-    decisive = {"refuted", "at its level"}
+def replication(
+    main: dict[str, str],
+    held_out: dict[str, str],
+    decisive: Sequence[str] = ("refuted", "at its level"),
+) -> dict[str, str]:
+    """Experiment 10's outcome per setting: replicated, contradicted, not replicated (underpowered); with a main verdict
+    that is not decisive (undetermined, descriptive) both are reported and no replication is claimed."""
     out = {}
     for s, v in main.items():
         e = held_out.get(s)

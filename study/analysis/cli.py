@@ -131,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     results["unpriced_records"] = pools.UNPRICED[
         0
     ]  # of this load; the sensitivity reload below does not touch it
+    results["study_skipped"] = list(pools.SKIPPED)
     log(a.blind, f"sessions: {len(sessions)} recorded, {len(kept)} kept")
 
     pairs, dropped_pairs = (
@@ -304,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         ]
         write_csv(out / "tables/exp6_boot.csv", boot6)
-        log(a.blind, f"exp 6: {len(rows)} rows")
+        # not len(rows): the rows are the changes whose true size lies in [0, 10), a result
+        log(a.blind, f"exp 6: {sum(c.id != 'AA' for c in changes.values())} changes")
     if "7" in only:
         sw, rt = [], []
         for s, st in settings.items():
@@ -411,6 +413,18 @@ def main(argv: list[str] | None = None) -> int:
                 experiments.table_9b_pools(by_e, names_e),
             )
             held = {s: experiments.confirm_bound(rs) for s, rs in by_e.items()}
+            main_json = json.loads(a.main.read_text()) if a.main else {}
+            # Experiment 2's claims: AgentiCI's false blocks on E's A/A pools at full budget against the main Q4 verdict
+            held2 = {
+                s: v
+                for s, rs in by_e.items()
+                if (v := experiments.false_block_verdict(rs)) is not None
+            }
+            main2 = {
+                drift.SETTINGS[repo]: v
+                for repo, d in (results.get("drift") or main_json.get("drift", {})).items()
+                if (v := d.get("q4", {}).get("same_job", {}).get("AgentiCI", {}).get("verdict")) and repo in drift.SETTINGS
+            }  # fmt: skip
             if not results.get("exp3") and not a.main:
                 log(
                     a.blind,
@@ -419,11 +433,11 @@ def main(argv: list[str] | None = None) -> int:
             results["exp10"] = {
                 "verdicts": held,
                 "replication": experiments.replication(
-                    results.get("exp3")
-                    or (
-                        json.loads(a.main.read_text()).get("exp3", {}) if a.main else {}
-                    ),
-                    held,
+                    results.get("exp3") or main_json.get("exp3", {}), held
+                ),
+                "exp2_verdicts": held2,
+                "exp2_replication": experiments.replication(
+                    main2, held2, decisive=("at its level", "above")
                 ),
             }
             log(a.blind, f"exp 10: {len(done)} pools of E")

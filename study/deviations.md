@@ -43,3 +43,15 @@ Each entry: date, which pre-registration, what changed, why, and whether data ha
   the plan's wording ("Day: the UTC date of the job's start"), not the values seen. Reviewer briefs now forbid printing
   `meta.json` beyond its start fields.
 - **Data looked at.** Those 13 exit codes and the start times of the same jobs.
+
+## 07.12.2026 · preregistration.md · one result-derived count in the blind log
+
+- **What.** The blind log of the analysis printed Experiment 6's row count, which is the number of declared changes
+  whose true size lies in [0, 10) points, over all settings of B and C. The line was written by the 7-minute blind
+  check and by the full blind run of 07.12., and the agent that ran them saw it while checking progress. A code
+  reviewer (T-116, round 10) found it. The value is not repeated here or elsewhere.
+- **Consequence.** One count of changes by size class was seen; no score, rate, verdict or per-change value. The rules
+  of Experiments 2–10 were fixed before (24.11.); the analysis code changes since then followed reviewers' findings
+  against the plan's text, none of which used this count. From commit after `bfbfb46` the log prints the number of
+  changes handed in instead, and the README states which log lines are allowed.
+- **Data looked at.** That one count.

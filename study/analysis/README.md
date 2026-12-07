@@ -40,11 +40,12 @@ would take years on this server and need a deviation (M-107). `exp5` covers A–
 | `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
 | `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
 | `results.json` → `drift_dropped`, `drift_unpriced_records`, `unpriced_records` | Dropped drift pairs and jobs with their start times and reasons; records whose model has no price |
-| `results.json` → `drift_jobs` | Per repository: jobs registered (84, 84, 12), slots up to the latest job GitHub created, jobs started; a slot GitHub never started leaves no trace otherwise |
+| `results.json` → `drift_jobs` | Per repository: jobs registered (84, 84, 12), jobs started, and the dates GitHub created the first and the last; after the series, registered minus started counts the slots GitHub never started |
+| `results.json` → `study_skipped` | Study jobs the analysis could not read: a `run.json` without an artifact, or an unreadable `meta.json` |
 | `results.json` → `changes` | Per pool: sessions, rounds, c̄_pair, the true effect with a 95 % interval over whole sessions (C's reference), version errors per side |
 | `results.json` → `drift` | Experiment 1 (Q1 ρ_D and the decision, the cost of a stricter unit, design effect, REML variance split, Q2, Q3), Experiment 2 (Q4 same job and apart, validity window), Experiment 9, S05's effect over its drift-job runs beside B's |
 | `figures/fig3_detection.png`, `fig5_series_*.png`, `fig6_gap.png` | Figs. 3, 5b, 6 |
-| `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E with B's parameters (once, after 2 and 3 on A–D are committed): verdicts and replicated / contradicted / not replicated |
+| `tables/exp10_*.csv`, `results.json` → `exp10` | Experiment 10 on E with B's parameters (once, after 2 and 3 on A–D are committed): Experiment 3's verdicts and Experiment 2's (AgentiCI's false blocks on E's A/A pools at full budget, Wilson rule, against the main Q4 verdict), each replicated / contradicted / not replicated |
 | `MANIFEST.txt` | sha256 of every file |
 
 ## Modules
@@ -101,7 +102,7 @@ would take years on this server and need a deviation (M-107). `exp5` covers A–
 - **Q3's jumps:** with MAD = 0 the mean absolute deviation takes its place in 3 × 1.4826 × MAD.
 - **Q1's cost of a stricter unit** reads one pair (both versions, its rounds), the size of a decision's job; a drift
   job runs two pairs one after the other. Per decision: runs from two jobs cost 2 × a pair's money and minutes; the job as
-  the unit costs K_pass × that, one pair per job.
+  the unit costs K_pass × a pair's money and minutes, one pair per job.
 - **Q4 and Table 9b at B = 5** stop every rule at 5 rounds without a money limit, the drift job's and B's A/A cells
   alike; a limit of 5.5 · c̄ would only stop earlier when rounds cost more than the mean.
 - **Q4 apart** pairs side b of one unchanged pair with side c of another job's unchanged pair; the bin [0, 0.5) is the
@@ -117,5 +118,12 @@ would take years on this server and need a deviation (M-107). `exp5` covers A–
   bootstrap over D's sessions runs n / 10 orderings per resample (100 at the registered 1 000), to keep it to hours.
 - **Size bins of Experiment 4** in which FS-n* costs less weigh every change equally on both sides.
 - **Records whose model has no price** count $0 and are reported (`results.json` → `unpriced_records`).
+- **Q1's ρ_D** is 1 when the within-job variance is 0 (F infinite), and undefined when there is no variance at all.
+- **Q2** compares the two pair types on the jobs where both pairs are complete, so its change-pair ρ_D can differ from
+  Q1's, which reads every complete change pair.
+- **Seeds of the drift bootstraps** are 20261124 plus 1 (Q1's variance split), 2 (Q2), 4 (Q4) and 9 (Experiment 9), so
+  the questions draw separate streams; `drift-job.md` registers 20261124.
+- **Blind log lines** count only what the schedule fixes (sessions, pools, settings, rows of fixed tables); Experiment
+  6 prints the changes handed in, not its rows, which are the changes whose true size lies in [0, 10).
 - **REML** (Q1's variance split) uses statsmodels' MixedLM with variance components; a fit that fails is reported, not
   hidden.

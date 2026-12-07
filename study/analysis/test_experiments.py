@@ -125,3 +125,22 @@ def test_the_bound_is_refuted_by_one_change_passing_too_often():
     assert (
         experiments.confirm_bound([result(0.0, 4, 4)]) == "no change worse than delta"
     )
+
+
+def test_experiment_6_reports_monte_carlo_ses():
+    from analysis.experiments import Change, Result, experiment_6
+    from analysis.rules import Decision
+
+    ch = Change("solo", "S99", 99, [], -0.03, 20, 1.0)  # a break of 3 points
+    d = {
+        o: Decision(r, o, "", 5, 1.0, ()) for r in ("AgentiCI", "PH") for o in ("pass",)
+    }
+    orderings = [{"AgentiCI": d["pass"], "PH": d["pass"]}] * 3 + [
+        {"AgentiCI": Decision("AgentiCI", "block", "mean", 5, 1.0, ()), "PH": d["pass"]}
+    ]
+    (row,) = experiment_6([Result(ch, orderings, {})])
+    assert (
+        row["AgentiCI_pass"] == 0.75
+        and abs(row["AgentiCI_pass_mc_se"] - (0.75 * 0.25 / 4) ** 0.5) < 1e-12
+    )
+    assert row["PH_pass_mc_se"] == 0.0

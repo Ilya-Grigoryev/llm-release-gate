@@ -235,8 +235,9 @@ SLOTS = {
 
 
 def jobs_report(root: Path) -> dict:
-    """Per repository: scheduled jobs registered, slots up to the latest job GitHub created, and jobs started (a run.json
-    with event "schedule"). A slot GitHub never started leaves no run.json; the difference makes it visible."""
+    """Per repository: scheduled jobs registered, jobs started (a run.json with event "schedule") and the dates GitHub
+    created the first and the last. A slot GitHub never started leaves no run.json: after the series, registered minus
+    started counts them; before its end, jobs are created hours to more than a day after their slot."""
     out = {}
     for repo, (per_day, days) in SLOTS.items():
         infos = [
@@ -244,18 +245,21 @@ def jobs_report(root: Path) -> dict:
             for f in sorted((root / repo).glob("*/run.json"))
             if (x := _object(f)) and x.get("event") == "schedule"
         ]
-        created = [
-            datetime.fromisoformat(x["created_at"]).date()
+        created = sorted(
+            datetime.fromisoformat(x["created_at"]).date().isoformat()
             for x in infos
             if x.get("created_at")
-        ]
-        until = min(max(created), LAST) if created else FIRST - timedelta(days=1)
-        n = (until - FIRST).days + 1
+        )
         out[repo] = {
-            "registered": sum((FIRST + timedelta(i)).weekday() in days for i in range((LAST - FIRST).days + 1)) * per_day,
-            "slots_to_latest": sum((FIRST + timedelta(i)).weekday() in days for i in range(max(n, 0))) * per_day,
+            "registered": sum(
+                (FIRST + timedelta(i)).weekday() in days
+                for i in range((LAST - FIRST).days + 1)
+            )
+            * per_day,
             "started": len(infos),
-        }  # fmt: skip
+            "first_created": created[0] if created else None,
+            "last_created": created[-1] if created else None,
+        }
     return out
 
 
@@ -309,7 +313,10 @@ def anova(groups: list[list[float]]) -> tuple[float, float, float, int]:
     msw = sum((x - m) ** 2 for g, m in zip(groups, means, strict=True) for x in g) / (
         j * (n - 1)
     )
-    return msb, msw, (msb / msw if msw > 0 else math.inf), j
+    f = (
+        msb / msw if msw > 0 else math.inf if msb > 0 else math.nan
+    )  # no variance at all: F undefined
+    return msb, msw, f, j
 
 
 def icc(groups: list[list[float]], level: float = 0.95) -> dict:
@@ -321,8 +328,14 @@ def icc(groups: list[list[float]], level: float = 0.95) -> dict:
     fl = f / f_dist.ppf(1 - a, d1, d2)
     fu = f / f_dist.ppf(a, d1, d2)
 
-    def r(x):
-        return max(0.0, (x - 1) / (x + 4))
+    def r(x):  # a perfect group effect (MSW = 0) is rho = 1
+        return (
+            1.0
+            if math.isinf(x)
+            else math.nan
+            if math.isnan(x)
+            else max(0.0, (x - 1) / (x + 4))
+        )
 
     return {
         "rho": r(f),
