@@ -83,6 +83,11 @@ dispatcher's copies), `data/runs/drift/` (`fetch-drift.sh`), `study/schedule.csv
   form for `mean`); `test_synthetic.py` checks that each shape hits μ.
 - **Classes and size bins** read one size per change, `-100 × Δ` rounded to 9 digits, so a break of exactly 5 points
   is worse than δ and falls in the boundary bin.
+- **A job's start:** its earliest record over all its pairs. Its UTC date is the day in every question, and its hour
+  the time of day in Q1's variance split and in Q3 (night: 18:00 to 06:00 UTC). The jobs start 7 to 9 hours after their cron slot
+  (`../deviations.md`, 30.11.), so clock time and slot differ.
+- **Q3's night against afternoon:** a date is paired only when it has exactly one job of each class; the other dates
+  are reported (`unpaired_dates`), never overwritten.
 - **Q3's jumps:** with MAD = 0 the mean absolute deviation takes its place in 3 × 1.4826 × MAD.
 - **The chain (Experiment 7)** evaluates (a) and (b) on the same draw per ordering, so (b) never merges a later
   version than (a); it reports the true effect of the last merged version against V0 and the share over δ.

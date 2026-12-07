@@ -54,6 +54,9 @@ class Pair:
         default_factory=list
     )  # each side over its own usable cases, kept repetitions
     dropped: str | None = None
+    job_start: float | None = (
+        None  # earliest record over the job's pairs (drift-job.md, "Day")
+    )
 
     @property
     def complete(self) -> bool:
@@ -81,14 +84,22 @@ def load_drift(root: Path, apps: Path) -> tuple[dict[str, list[Pair]], list[Pair
     for run_json in sorted(
         root.glob("*/*/run.json")
     ):  # a scheduled job that wrote no meta.json (killed by its timeout)
-        info = json.loads(run_json.read_text())
+        repo, run = run_json.parts[-3], run_json.parts[-2]
+        try:
+            info = json.loads(run_json.read_text())
+        except json.JSONDecodeError:
+            out[repo].append(
+                Pair(
+                    f"{repo}/{run}", "job", 0.0, [], 0, 0, dropped="run.json unreadable"
+                )
+            )
+            continue
         if info.get("event") == "schedule" and not any(
             run_json.parent.glob("*/meta.json")
         ):
             begun = datetime.fromisoformat(
                 info.get("run_started_at") or info["created_at"]
             ).timestamp()
-            repo, run = run_json.parts[-3], run_json.parts[-2]
             out[repo].append(
                 Pair(
                     f"{repo}/{run}",
@@ -97,13 +108,16 @@ def load_drift(root: Path, apps: Path) -> tuple[dict[str, list[Pair]], list[Pair
                     [],
                     0,
                     0,
-                    dropped="no meta.json: the job did not finish",
+                    dropped="no meta.json: the job did not finish or its artifact was not copied",
                 )
             )
     for meta_path in sorted(root.glob("*/*/*/meta.json")):
         repo, run = meta_path.parts[-4], meta_path.parts[-3]
         info_path = meta_path.parents[1] / "run.json"
-        info = json.loads(info_path.read_text()) if info_path.is_file() else {}
+        try:
+            info = json.loads(info_path.read_text()) if info_path.is_file() else {}
+        except json.JSONDecodeError:
+            continue  # reported above
         if info.get("event") != "schedule":
             continue
         prices.setdefault(repo, load_prices(apps / repo / "prices.yaml"))
@@ -169,6 +183,13 @@ def load_drift(root: Path, apps: Path) -> tuple[dict[str, list[Pair]], list[Pair
                     raw,
                 )
             )
+    for ps in out.values():  # the job's start: its earliest record over all its pairs
+        first = defaultdict(lambda: math.inf)
+        for p in ps:
+            if p.rounds:
+                first[p.job] = min(first[p.job], p.start)
+        for p in ps:
+            p.job_start = first.get(p.job, p.start)
     for ps in (
         out.values()
     ):  # one config_hash, set_hash and requested_model per side type, else dropped
@@ -202,11 +223,14 @@ def hash_report(pairs: list[Pair]) -> dict[str, int]:
 
 
 def day_of(p: Pair) -> str:
-    return datetime.fromtimestamp(p.start, UTC).date().isoformat()
+    """The UTC date of the job's start (drift-job.md, "Day")."""
+    t = p.start if p.job_start is None else p.job_start
+    return datetime.fromtimestamp(t, UTC).date().isoformat()
 
 
 def hour_of(p: Pair) -> int:
-    return datetime.fromtimestamp(p.start, UTC).hour
+    t = p.start if p.job_start is None else p.job_start
+    return datetime.fromtimestamp(t, UTC).hour
 
 
 # --- Q1: independence of rounds ---
@@ -495,16 +519,28 @@ def q3(pairs: list[Pair], window_days: int) -> dict:
                     "models_before": prev,
                 }
             )
-    by_day = defaultdict(dict)
+    # night against afternoon by the job's start; night is 18:00-06:00 UTC; a date is paired only with exactly one
+    # job of each class, and the dates that are not are reported, never overwritten
+    by_day = defaultdict(lambda: defaultdict(list))
     for p, m in means:
-        by_day[day_of(p)]["night" if hour_of(p) < 6 or hour_of(p) >= 18 else "day"] = m
+        by_day[day_of(p)][
+            "night" if hour_of(p) < 6 or hour_of(p) >= 18 else "day"
+        ].append(m)
     paired = [
-        (v["night"], v["day"]) for v in by_day.values() if "night" in v and "day" in v
+        (v["night"][0], v["day"][0])
+        for v in by_day.values()
+        if len(v["night"]) == 1 and len(v["day"]) == 1
     ]
+    unpaired = {d: {k: len(v[k]) for k in ("night", "day")} for d, v in sorted(by_day.items())
+                if not (len(v["night"]) == 1 and len(v["day"]) == 1)}  # fmt: skip
     t = ttest_rel(*zip(*paired, strict=True)) if len(paired) >= 3 else None
     return {
         "series": [(p.job, p.start, m) for p, m in means],
         "jumps": jumps,
+        "unpaired_dates": unpaired,
+        "excluded_pairs": sum(
+            p.kind == "same" and min(p.reps_b, p.reps_c) < 3 for p in pairs
+        ),
         "night_vs_day": None
         if t is None
         else {"t": float(t.statistic), "p": float(t.pvalue), "days": len(paired)},
@@ -663,6 +699,8 @@ def validity_window(apart: dict, combos: list) -> str:
             last_safe = g
         else:
             break
+    if not apart:
+        return "no data"
     if last_safe is None:
         return "no reuse recommended"
     gaps = [c[0] for c in combos if last_safe[0] <= c[0] < last_safe[1]]

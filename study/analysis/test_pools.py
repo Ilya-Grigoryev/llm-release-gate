@@ -170,7 +170,47 @@ def test_drift_jobs_without_records_or_meta_are_dropped_and_reported(tmp_path):
     kept, dropped = drift.load_drift(tmp_path / "drift", tmp_path / "apps")
     assert kept == {"workbench-support": []}
     assert sorted(p.dropped for p in dropped) == [
-        "no meta.json: the job did not finish",
+        "no meta.json: the job did not finish or its artifact was not copied",
         "no usable record",  # the pair's directory exists, its record files do not
     ]
     assert all(p.start > 0 for p in dropped)
+
+
+def test_q4_on_telecom_is_descriptive_and_validity_window_without_data_says_so():
+    from analysis import drift, rules
+
+    def pair(i):
+        rounds, _ = pools.pair_rounds(f"j{i}", side_records(), side_records(), 5, {})
+        return drift.Pair(f"tel/{i}", "same", 1.7e9 + i * 86400, rounds, 5, 5)
+
+    ps = [pair(i) for i in range(4)]
+    out = drift.q4(ps, rules.Params(budget=5), "tel", boot=2)
+    assert out["same_job"]["AgentiCI"]["verdict"] == "descriptive"
+    assert "validity_window" not in out  # solo only
+    assert drift.validity_window({}, []) == "no data"
+
+
+def test_q3_pairs_night_and_day_by_the_jobs_start_and_reports_the_other_dates():
+    from datetime import UTC, datetime
+
+    from analysis import drift
+
+    def pair(job, start, job_start):
+        rounds, _ = pools.pair_rounds(job, side_records(), side_records(), 5, {})
+        t = datetime.fromisoformat(start).replace(tzinfo=UTC).timestamp()
+        t0 = datetime.fromisoformat(job_start).replace(tzinfo=UTC).timestamp()
+        return drift.Pair(job, "same", t, rounds, 5, 5, job_start=t0)
+
+    ps = []
+    for d in ("01", "02", "03"):
+        ps.append(
+            pair(f"n{d}", f"2026-12-{d}T06:10", f"2026-12-{d}T05:50")
+        )  # job began at night
+        ps.append(pair(f"d{d}", f"2026-12-{d}T11:00", f"2026-12-{d}T11:00"))
+    ps += [
+        pair("n4a", "2026-12-04T22:00", "2026-12-04T22:00"),
+        pair("n4b", "2026-12-04T23:00", "2026-12-04T23:00"),
+    ]
+    out = drift.q3(ps, 3)
+    assert out["night_vs_day"]["days"] == 3
+    assert out["unpaired_dates"] == {"2026-12-04": {"night": 2, "day": 0}}

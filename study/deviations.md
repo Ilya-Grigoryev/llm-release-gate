@@ -31,3 +31,15 @@ Each entry: date, which pre-registration, what changed, why, and whether data ha
   model, cases and schedule are unchanged; cost and scores do not depend on the runner. Job duration may shift;
   `meta.json` records the runner name and image of every job, so jobs before and after the switch can be told apart.
 - **Data looked at.** None: run status and setup logs of three `ci` test jobs only.
+
+## 07.12.2026 · drift-job.md · 13 exit codes seen by a code reviewer
+
+- **What.** A reviewer agent of the analysis code (T-116, round 8) printed the `meta.json` of a few scheduled drift jobs
+  to check their start times and durations. The output held the `exit` field of each pair, so the agent saw 13 exit
+  codes: 3 workbench-support jobs and 2 receipt-intake jobs (both pairs each) and 3 telecom-support jobs. The values are
+  not repeated here or elsewhere; no score, check, verdict, log or `data/analysis/` file was seen.
+- **Consequence.** The analysis reads no exit code: Q1 to Q4 and Experiment 9 recompute every decision from the
+  records. The rules were fixed on 24.11. and the code change of this round (Q3's pairing by the job's start) follows
+  the plan's wording ("Day: the UTC date of the job's start"), not the values seen. Reviewer briefs now forbid printing
+  `meta.json` beyond its start fields.
+- **Data looked at.** Those 13 exit codes and the start times of the same jobs.

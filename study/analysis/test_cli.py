@@ -151,6 +151,16 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
             )
         )
         (art.parent / "run.json").write_text(json.dumps({"event": "schedule"}))
+    killed = (
+        drift_root / "workbench-support" / "5100"
+    )  # killed by its timeout: run.json, no artifact
+    killed.mkdir()
+    (killed / "run.json").write_text(
+        json.dumps({"event": "schedule", "created_at": "2026-12-09T10:00:00Z"})
+    )
+    broken = drift_root / "workbench-support" / "5101"
+    broken.mkdir()
+    (broken / "run.json").write_text("{")
     out = tmp_path / "out"
     code = cli.main(
         [
@@ -174,6 +184,13 @@ def test_the_whole_analysis_runs_on_a_small_set(tmp_path, capsys, recwarn):
               "MANIFEST.txt"):  # fmt: skip
         assert (out / f).is_file(), f
     assert res["exp8"]["solo"]["checks"] == len(CASES) * len(CHECKS)
+    assert sorted(res["drift_dropped"]) == [
+        (
+            "workbench-support/5100/job (2026-12-09 10:00 UTC): no meta.json: the job did not finish or its "
+            "artifact was not copied"
+        ),
+        "workbench-support/5101/job (1970-01-01 00:00 UTC): run.json unreadable",
+    ]
     out2 = (
         tmp_path / "out10"
     )  # Experiment 10 on its own, with the committed main analysis
