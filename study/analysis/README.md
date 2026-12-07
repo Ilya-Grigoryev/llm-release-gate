@@ -30,14 +30,14 @@ would take years on this server and need a deviation (M-107). `exp5` covers A–
 | `tables/table9a_sensitivity.csv` | The sensitivity analyses of "Simulator": independent rounds, resampled cases, version errors dropped (reported, never used to confirm) |
 | `tables/exp3_detection.csv` | Fig. 3's points: block, pass, undecided per change and rule with their Monte Carlo SEs; which rule blocked; rounds and cost |
 | `tables/table9b_pools.csv`, `tables/table9b_aa_b5.csv` | Table 9b, pool part: false blocks on the A/A pools at the full budget; the simulated user's and two calls' cells, one decision per A/A session at B = 5 (both descriptive) |
-| `tables/exp3_bins.csv`, `tables/exp5_bins.csv` | Fig. 3's and Experiment 5's size bins: every change weighted equally, with the number of changes per cell |
+| `tables/exp3_bins.csv`, `tables/exp5_bins.csv` | Fig. 3's and Experiment 5's size bins: every change weighted equally, with the Monte Carlo SEs and the number of changes per cell |
 | `tables/exp4_cost_rounds.csv` | Fig. 4's numbers: median and mean cost, rounds and time per decision, detection |
 | `results.json` → `validation` | "Validation before use": on the runs of 03.11. and 15.11.2026, AgentiCI's verdict, round and capitals against the gate's own path (`validate.py`) |
 | `results.json` → `exp3` | Experiment 3's verdict on AgentiCI's bound per setting (refuted / at its level / undetermined) |
 | `results.json` → `exp4`, `figures/fig4_cost_detection.png` | Experiment 4: FS-n for n = 2..B, n*, the cost ratio with its bootstrap interval, the verdict |
 | `tables/exp5_undecided.csv`, `results.json` → `exp5` | Experiment 5: undecided shares with L_team, the second budget, the error of the cost estimate, spending over the limit |
 | `tables/exp6_burden.csv`, `tables/exp6_bins.csv`, `tables/exp6_boot.csv` | Experiment 6: AgentiCI and PH per change and size bin; PH's pass share minus AgentiCI's per bin with its bootstrap interval |
-| `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
+| `tables/exp7_sweep.csv`, `tables/exp7_retries.csv`, `results.json` → `exp7_chain` | Experiment 7 with Monte Carlo SEs and the number of changes per row; the chain's gap between (a) and (b) with a bootstrap over D's sessions |
 | `results.json` → `exp8` | Experiment 8: every cell, shape and job scheme; the verdicts by its rule |
 | `results.json` → `drift_dropped`, `drift_unpriced_records`, `unpriced_records` | Dropped drift pairs and jobs with their start times and reasons; records whose model has no price |
 | `results.json` → `drift_jobs` | Per repository: jobs registered (84, 84, 12), jobs started, and the dates GitHub created the first and the last; after the series, registered minus started counts the slots GitHub never started |
