@@ -55,3 +55,18 @@ Each entry: date, which pre-registration, what changed, why, and whether data ha
   against the plan's text, none of which used this count. From `ce959f2` on the log prints the number of
   changes handed in instead, and the README states which log lines are allowed.
 - **Data looked at.** That one count.
+
+## 08.12.2026 · preregistration.md · no second model (Experiment 11)
+
+- **What.** The preregistration left a second model to a decision on 11.12.2026 (Experiment 11). The author decided on
+  8 December not to run it.
+- **Why.** No candidate is both affordable and a credible agent. Claude has nothing cheaper than Haiku 5.5; Haiku 4.5
+  costs about ten times as much per token. gpt-6-luna costs the same, but in the telecom smoke run of 24.10. its agent made
+  no tool call and the simulated user solved the task. gpt-5.4-mini costs about eight times as much, and gpt-4.1-mini is
+  retired on 14.01.2027, so its runs could not be repeated. The support agent calls Anthropic only, so another provider
+  would also need a change to the application. The Anthropic budget of the period to 13.12. is forecast at $413 of $450,
+  and the time to 23.12. goes to the registered experiments and the supervisor's four analyses (T-133).
+- **Consequence.** Experiment 11 is not run. All results hold for Claude Haiku 5.5, which the thesis lists as a threat to
+  external validity. Changes of the model stay in the study as changes: S12 and R09 (Sonnet 5.5 → Haiku 5.5) and S11,
+  R08, Q04 and T04 (`effort: low`).
+- **Data looked at.** None: no result of the pools was opened before the decision.
